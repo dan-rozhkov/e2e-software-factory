@@ -27,6 +27,10 @@ export function removeTodo(todos: Todo[], id: string): Todo[] {
   return todos.filter((todo) => todo.id !== id);
 }
 
+export function clearCompleted(todos: Todo[]): Todo[] {
+  return todos.filter((todo) => !todo.done);
+}
+
 export function countRemaining(todos: Todo[]): number {
   return todos.filter((todo) => !todo.done).length;
 }

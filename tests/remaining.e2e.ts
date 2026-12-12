@@ -127,4 +127,36 @@ test.describe('remaining count', { tags: ['todos'] }, () => {
     await expect(screen.getByRole('checkbox', other)).not.toBeChecked();
     await expect(screen.getByRole('status', remaining)).toHaveText('1 remaining');
   });
+
+  test('shows the open todo count after clearing completed todos', async ({ agent, screen }) => {
+    const done = 'Set up the projector';
+    for (const todoTitle of ['Arrange the seats', done, 'Open the doors', 'Greet the guests']) {
+      await agent.act(addTodo, { params: { title: todoTitle } });
+      await screen.getByRole('checkbox', todoTitle).waitFor();
+    }
+    await agent.act(markDone, { params: { title: done } });
+    await screen.getByRole('checkbox', done, { checked: true }).waitFor();
+
+    await agent.act('Click Clear completed once');
+
+    await expect(screen.getByRole('checkbox', done)).toHaveCount(0);
+    await expect(screen.getByRole('status', remaining)).toHaveText('3 remaining');
+  });
+
+  test('shows the empty state after clearing an all-completed list', async ({ agent, screen }) => {
+    const titles = ['Polish the glasses', 'Set the table'];
+    for (const todoTitle of titles) {
+      await agent.act(addTodo, { params: { title: todoTitle } });
+      await screen.getByRole('checkbox', todoTitle).waitFor();
+    }
+    for (const todoTitle of titles.toReversed()) {
+      await agent.act(markDone, { params: { title: todoTitle } });
+      await screen.getByRole('checkbox', todoTitle, { checked: true }).waitFor();
+    }
+
+    await agent.act('Click Clear completed once');
+
+    await expect(screen.getByText('Nothing to do yet.')).toBeVisible();
+    await expect(screen.getByRole('status', remaining)).toBeHidden();
+  });
 });
