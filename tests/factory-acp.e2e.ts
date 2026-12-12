@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test as base, expect } from 'e2e';
-import { runAgent, usageLimitReason, type AgentSession } from '../factory/src/agent.ts';
+import { fileSecrets, runAgent, usageLimitReason, type AgentSession } from '../factory/src/agent.ts';
 import type { FactoryConfig } from '../factory/src/config.ts';
 import type { AgentPrompt } from '../factory/src/prompts.ts';
 import { LocalSandbox } from '../factory/src/sandbox/local.ts';
@@ -98,6 +98,35 @@ test.describe('ACP runner', { tags: ['factory'] }, () => {
     expect(output.prompt).toContain('usage limit');
     expect(output.prompt).toContain('Do the task');
     expect(transcript()).toContain('hit its usage limit');
+  });
+
+  test('keeps the role in the prompt it sends again after a usage limit, when the harness takes no system prompt', async ({
+    run,
+  }) => {
+    const { output } = await run<{ prompt: string; prompts: number; system: string | null }>({
+      script: [[{ usageLimit: true }], [{ echo: true }]],
+      limits: { usageLimitRetryMs: 50, usageLimitWaitMs: 5_000 },
+      env: { FAKE_ACP_NO_SYSTEM_PROMPT: '1' },
+    });
+
+    expect(output.system).toBeNull();
+    expect(output.prompts).toBe(2);
+    expect(output.prompt).toContain('SYS');
+    expect(output.prompt).toContain('Do the task');
+  });
+
+  test('gives the e2e MCP server the app’s address, the verifier’s credentials, and the telemetry opt-out', async ({
+    run,
+  }) => {
+    const { output } = await run<{ e2eEnv: Record<string, string> }>({
+      script: [[{ echo: true }]],
+      env: { OPENAI_API_KEY: 'sk-verifier-key' },
+    });
+
+    expect(output.e2eEnv.APP_URL).toMatch(/^http:\/\/(localhost|127\.0\.0\.1):\d+/);
+    expect(output.e2eEnv.APP_PORT).toMatch(/^\d+$/);
+    expect(output.e2eEnv.OPENAI_API_KEY).toBe('sk-verifier-key');
+    expect(output.e2eEnv.E2E_TELEMETRY_DISABLED).toBe('1');
   });
 
   test('stops once a usage limit outlasts usageLimitWaitMs', async ({ run }) => {
@@ -331,5 +360,27 @@ test.describe('usage limits', { tags: ['factory'] }, () => {
     expect(usageLimitReason(rpc('Internal error', "You've hit your limit · resets 3pm (UTC)"))).toBeTruthy();
     expect(usageLimitReason(rpc('Internal error', { message: 'stream disconnected' }))).toBeUndefined();
     expect(usageLimitReason(new Error('implementer timed out after 3600000ms'))).toBeUndefined();
+  });
+});
+
+test.describe('secrets in sign-in files', { tags: ['factory'] }, () => {
+  test('finds the tokens in a sign-in file, so transcripts can hide them', () => {
+    const auth = JSON.stringify({
+      auth_mode: 'chatgpt',
+      OPENAI_API_KEY: null,
+      tokens: {
+        id_token: 'eyJ.id.token-value',
+        access_token: 'eyJ.access.token',
+        refresh_token: 'rt_refresh_value',
+        account_id: 'acc-1',
+      },
+      last_refresh: '2026-12-12T10:00:00Z',
+    });
+
+    expect(fileSecrets(auth).toSorted()).toEqual(['eyJ.access.token', 'eyJ.id.token-value', 'rt_refresh_value']);
+    expect(fileSecrets('{"provider": {"openai": {"options": {"apiKey": "sk-config-key-123"}}}}')).toEqual([
+      'sk-config-key-123',
+    ]);
+    expect(fileSecrets('not json')).toEqual([]);
   });
 });

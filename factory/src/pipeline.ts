@@ -107,6 +107,8 @@ export class Factory {
   private pullNumber: number | undefined;
   /** While true, the implementer's unfinished work is pushed to the branch: until the pull request opens. */
   private checkpointing = false;
+  /** Set by cleanup: a sandbox that finishes starting after it is removed at once. */
+  private closed = false;
   private checkpoints: Promise<void> = Promise.resolve();
   /** Whether this run continues the work an earlier run left in a checkpoint. */
   private resumed = false;
@@ -222,6 +224,7 @@ export class Factory {
   }
 
   async cleanup(): Promise<void> {
+    this.closed = true;
     this.implementerSession?.close();
     await Promise.all(this.workspaces.map((workspace) => workspace.kill()));
   }
@@ -230,6 +233,11 @@ export class Factory {
     const stage = this.trace.stage(`sandbox-${purpose}`);
     try {
       const workspace = await this.createWorkspace(purpose);
+      if (this.closed) {
+        // The run already ended, for example while the implementer's sandbox started during planning.
+        await workspace.kill();
+        throw new Error(`The run ended before the ${purpose} sandbox started`);
+      }
       this.workspaces.push(workspace);
       stage.update({ sandboxId: workspace.id });
       await workspace.clone(ref);
@@ -294,7 +302,12 @@ export class Factory {
   private async implementStage(): Promise<void> {
     const stage = this.trace.stage('implement');
     await this.status.update('Implementing');
-    this.checkpointing = true;
+    // An open pull request's head is reviewed work: a checkpoint would replace it with unfinished work.
+    // One whose head already is a checkpoint (this run resumed from it) holds nothing more to lose.
+    const open = await this.github.findOpenPullRequest(this.branch).catch(() => undefined);
+    this.checkpointing = !open || this.resumed;
+    if (!this.checkpointing)
+      this.trace.event(`No checkpoints: pull request #${open!.number} is open on ${this.branch}`);
     const timer = setInterval(() => void this.checkpoint(), this.config.limits.checkpointMs ?? 5 * 60 * 1000);
     timer.unref();
     try {
@@ -394,8 +407,10 @@ export class Factory {
     for (const item of implementation.evidence) {
       if (!evidencePath(item.path)) {
         problems.push(`Evidence file ${item.path} is not under ${EVIDENCE_DIR}/.`);
-      } else if ((await workspace.exec(`test -s ${shellQuote(item.path)}`)).exitCode !== 0) {
-        problems.push(`Evidence file ${item.path} does not exist or is empty.`);
+      } else if (!(await workspace.isEvidenceFile(item.path))) {
+        problems.push(
+          `Evidence file ${item.path} does not exist, is empty, or is a link: save the file itself under ${EVIDENCE_DIR}/.`,
+        );
       }
     }
     return problems;
@@ -613,7 +628,16 @@ export class Factory {
             vars = { refusal, status: await this.pullRequestStatus(approvedSha) };
             continue;
           }
-          await mergeWorkspace.push(this.branch);
+          try {
+            await mergeWorkspace.push(this.branch);
+          } catch (error) {
+            // GitHub's answer goes back to the merger, which can fetch and try again.
+            const refusal = `GitHub refused the push: ${(error as Error).message}`;
+            stage.log(refusal);
+            template = 'retry';
+            vars = { refusal, status: await this.pullRequestStatus(approvedSha) };
+            continue;
+          }
           state.pushedSha = (await mergeWorkspace.execOrThrow('git rev-parse HEAD')).trim();
           stage.end('passed', { output: decision, sessionId: session.id, summary: decision.reason });
           this.trace.event(`The merger pushed ${state.pushedSha.slice(0, 7)}; reviewing again`);
@@ -622,6 +646,7 @@ export class Factory {
           await this.workspace!.execOrThrow(`git reset --hard origin/${shellQuote(this.branch)}`);
           return false;
         }
+        // A GitHub error, such as 405 when the base moved, is a refusal the merger can answer.
         const refusal = await mergeWhenReady({
           github: this.github,
           pullNumber: this.pullNumber!,
@@ -631,7 +656,7 @@ export class Factory {
           requiredChecks: this.config.limits.requiredChecks,
           ciWaitMs: this.config.limits.ciWaitMs,
           state,
-        });
+        }).catch((error: Error) => `GitHub refused the merge: ${error.message}`);
         // Trust GitHub, not the agent's report.
         const pull = await this.github.getPullRequest(this.pullNumber!);
         if (pull.merged || state.mergedSha) {
@@ -648,6 +673,10 @@ export class Factory {
       }
       stage.end('failed', { sessionId: session?.id, error: `refused ${MERGE_ATTEMPTS} times` });
       throw new StopRun(`The merge was refused ${MERGE_ATTEMPTS} times`, this.config.labels.blocked);
+    } catch (error) {
+      // Any other way out still ends the stage, so the trace does not show it as running.
+      if (stage.data.status === 'running') stage.end('failed', { error: (error as Error).message });
+      throw error;
     } finally {
       session?.close();
       await mergeWorkspace.kill();
@@ -723,7 +752,7 @@ export class Factory {
         continue;
       }
       const item = { ...listed, path };
-      if ((await workspace.exec(`test -s ${shellQuote(path)}`)).exitCode !== 0) continue;
+      if (!(await workspace.isEvidenceFile(path))) continue;
       const name = basename(path);
       files.push({ path: `${prefix}/${name}`, content: await workspace.readFile(path), item });
       if (item.kind === 'video') {

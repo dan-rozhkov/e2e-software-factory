@@ -62,6 +62,26 @@ function secretValues(env: Record<string, string>): string[] {
     .map(([, value]) => value);
 }
 
+/** Credentials inside a sign-in file such as `~/.codex/auth.json`: string values under token- or key-like names. */
+export function fileSecrets(content: string): string[] {
+  let data: unknown;
+  try {
+    data = JSON.parse(content);
+  } catch {
+    return [];
+  }
+  const found: string[] = [];
+  const walk = (value: unknown, key: string) => {
+    if (typeof value === 'string') {
+      if (/token|key|secret|password|credential/i.test(key) && value.length >= 8) found.push(value);
+    } else if (value && typeof value === 'object') {
+      for (const [name, entry] of Object.entries(value)) walk(entry, Array.isArray(value) ? key : name);
+    }
+  };
+  walk(data, '');
+  return found;
+}
+
 function plain(text: string | null | undefined): string {
   return (text ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
@@ -112,10 +132,15 @@ export class AgentSession {
   }): Promise<AgentSession> {
     const { agent, workspace, config, stage, schema } = options;
     const harness = resolveHarness(config, agent);
-    for (const file of harnessFiles(harness)) await workspace.writeFile(file.to, file.content);
+    const files = harnessFiles(harness);
+    for (const file of files) await workspace.writeFile(file.to, file.content);
 
     const env = { ...harnessEnv(harness), ...options.env };
-    const secrets = secretValues(env);
+    // An agent that prints a sign-in file must not put its tokens in the trace.
+    const secrets = [
+      ...secretValues(env),
+      ...files.flatMap((file) => fileSecrets(Buffer.from(file.content).toString('utf8'))),
+    ];
     stage.hide(secrets);
     const child = workspace.spawn(harness.command, { env });
     let session: AgentSession | undefined;
@@ -154,8 +179,15 @@ export class AgentSession {
       const created = await connection.request<NewSessionResponse>('session/new', {
         cwd: workspace.repoDir,
         mcpServers: [
-          // A live session on the app: screenshots, recordings, and test lines.
-          { name: 'e2e', command: 'pnpm', args: ['exec', 'e2e', 'mcp'], env: [] },
+          // A live session on the app: screenshots, recordings, and test lines. Some agents (Codex) start
+          // MCP servers with an almost empty environment, so the app's address, the verifier's
+          // credentials, and the telemetry opt-out are declared here, not inherited.
+          {
+            name: 'e2e',
+            command: 'pnpm',
+            args: ['exec', 'e2e', 'mcp'],
+            env: Object.entries(options.env).map(([name, value]) => ({ name, value })),
+          },
           {
             name: RESULT_SERVER,
             command: 'node',
@@ -342,7 +374,6 @@ export class AgentSession {
   private async prompt(text: string): Promise<{ stopReason: string; text: string }> {
     const timeoutMs = this.agent.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const full = this.systemInPrompt ? `${this.systemInPrompt}\n\n---\n\n${text}` : text;
-    this.systemInPrompt = undefined;
     this.stage?.record({ kind: 'prompt', text: full });
     this.text = '';
     const costBefore = this.costUsd;
@@ -367,6 +398,8 @@ export class AgentSession {
     });
     try {
       const response = await Promise.race([turn, timedOut]);
+      // Only a turn that ran carried the system prompt: a prompt the agent rejected sends it again.
+      this.systemInPrompt = undefined;
       const message = this.text;
       this.flush();
       this.text = '';

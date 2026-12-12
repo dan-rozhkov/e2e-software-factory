@@ -379,3 +379,148 @@ test.describe('checkpoints', { tags: ['factory'] }, () => {
     }
   });
 });
+
+test.describe('checkpoints and open pull requests', { tags: ['factory'] }, () => {
+  test('never pushes a checkpoint over the head of an open pull request', async () => {
+    const { host, remote, seed } = seededRemote();
+    const branch = 'factory/6-x';
+    git(seed, 'checkout', '-b', branch);
+    writeFileSync(join(seed, 'README.md'), 'published\n');
+    git(seed, 'commit', '-qam', 'Published work');
+    git(seed, 'push', remote, branch);
+    const head = git(remote, 'rev-parse', branch);
+    const issue = { number: 6, title: 'x', body: '', state: 'open', html_url: '', labels: [] } as unknown as Issue;
+    const plan = {
+      actionable: true,
+      title: 'x',
+      summary: 'x',
+      approach: 'x',
+      steps: [],
+      files: [],
+      acceptanceCriteria: [],
+      verification: [],
+      risks: [],
+    } as unknown as Plan;
+    const github = new Proxy({} as Record<string, unknown>, {
+      get(_target, name) {
+        if (name === 'repo') return 'owner/repo';
+        if (name === 'token') return token;
+        if (name === 'then') return undefined;
+        return async () => {
+          if (name === 'listIssueComments') return [];
+          if (name === 'comment') return { id: 1 };
+          if (name === 'findOpenPullRequest') return { number: 12 };
+          return undefined;
+        };
+      },
+    }) as unknown as GitHub;
+    const runConfig: FactoryConfig = { ...config, sandbox: { ...config.sandbox, setup: [] } };
+    const factory = new Factory(
+      runConfig,
+      github,
+      issue,
+      new RunTrace(
+        { id: `6-pr-${Date.now()}`, repo: 'owner/repo', issue: { number: 6, title: 'x', url: '' } },
+        new Telemetry(),
+      ),
+      {
+        createWorkspace: async () =>
+          new Workspace(await LocalSandbox.create(), runConfig, 'owner/repo', token, { remoteUrl: remote }),
+        runAgent: (async (options: Parameters<typeof runAgent>[0]) => {
+          if (options.agent.name === 'planner') return { sessionId: 's', output: plan, session: { close() {} } };
+          await options.workspace.execOrThrow('echo unfinished > feature.txt');
+          throw new AgentError('usage limit', 's');
+        }) as typeof runAgent,
+      },
+    );
+    try {
+      await factory.attempt(() => factory.run());
+
+      expect(git(remote, 'rev-parse', branch)).toBe(head);
+    } finally {
+      await factory.cleanup();
+      rmSync(host, { recursive: true, force: true });
+    }
+  });
+});
+
+test.describe('run cleanup', { tags: ['factory'] }, () => {
+  test('removes the implementer’s sandbox even when it is created after the run stopped', async () => {
+    const issue = { number: 5, title: 'x', body: '', state: 'open', html_url: '', labels: [] } as unknown as Issue;
+    const github = new Proxy({} as Record<string, unknown>, {
+      get(_target, name) {
+        if (name === 'repo') return 'owner/repo';
+        if (name === 'token') return token;
+        if (name === 'then') return undefined;
+        if (name === 'listIssueComments') return async () => Promise.reject(new Error('GitHub is down'));
+        return async () => (name === 'comment' ? { id: 1 } : undefined);
+      },
+    }) as unknown as GitHub;
+    const sandboxes: LocalSandbox[] = [];
+    let created!: () => void;
+    const late = new Promise<void>((resolve) => (created = resolve));
+    const factory = new Factory(
+      { ...config, sandbox: { ...config.sandbox, setup: [] } },
+      github,
+      issue,
+      new RunTrace(
+        { id: `5-cleanup-${Date.now()}`, repo: 'owner/repo', issue: { number: 5, title: 'x', url: '' } },
+        new Telemetry(),
+      ),
+      {
+        createWorkspace: async (purpose) => {
+          // The implementer's sandbox takes longer to start than the run takes to fail.
+          if (purpose === 'workspace') await new Promise((resolve) => setTimeout(resolve, 300));
+          const sandbox = await LocalSandbox.create();
+          sandboxes.push(sandbox);
+          if (purpose === 'workspace') created();
+          return new Workspace(sandbox, config, 'owner/repo', token, { remoteUrl: '/nonexistent' });
+        },
+      },
+    );
+
+    await factory.attempt(() => factory.run());
+    await factory.cleanup();
+    await late;
+
+    expect(sandboxes).toHaveLength(1);
+    expect(await waitFor(() => sandboxes.every((sandbox) => !existsSync(sandbox.root)))).toBe(true);
+  });
+});
+
+test.describe('evidence files', { tags: ['factory'] }, () => {
+  test('accepts real files under evidence/ and refuses links that lead out of it', async () => {
+    const workspace = new Workspace(await LocalSandbox.create(), config, 'owner/repo', token);
+    try {
+      await workspace.execOrThrow(
+        [
+          `mkdir -p ${workspace.repoDir}/evidence/sub ${workspace.repoDir}/../secrets`,
+          `cd ${workspace.repoDir}`,
+          'echo token > ../secrets/auth.json',
+          'echo png > evidence/shot.png',
+          ': > evidence/empty.png',
+          'ln -s ../../secrets/auth.json evidence/link.png',
+          'ln -s ../../secrets evidence/dir',
+        ].join(' && '),
+        { cwd: '/' },
+      );
+
+      expect(await workspace.isEvidenceFile('evidence/shot.png')).toBe(true);
+      for (const path of [
+        'evidence/empty.png',
+        'evidence/link.png',
+        'evidence/dir/auth.json',
+        'evidence/missing.png',
+      ]) {
+        expect(await workspace.isEvidenceFile(path), path).toBe(false);
+      }
+
+      await workspace.execOrThrow(`cd ${workspace.repoDir} && rm -rf evidence && ln -s ../secrets evidence`, {
+        cwd: '/',
+      });
+      expect(await workspace.isEvidenceFile('evidence/auth.json')).toBe(false);
+    } finally {
+      await workspace.kill();
+    }
+  });
+});

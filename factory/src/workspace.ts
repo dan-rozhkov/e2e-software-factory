@@ -214,6 +214,22 @@ export class Workspace {
     return true;
   }
 
+  /**
+   * Whether `path` is a non-empty regular file inside the repository's `evidence/` directory:
+   * not a link, and not reached through a linked directory, so evidence cannot point at a
+   * sign-in file or anything else outside it.
+   */
+  async isEvidenceFile(path: string): Promise<boolean> {
+    const script = [
+      `p=${shellQuote(path)}`,
+      '[ -f "$p" ] && [ ! -L "$p" ] && [ -s "$p" ] || exit 1',
+      'dir=$(cd "$(dirname -- "$p")" && pwd -P) || exit 1',
+      'root=$(pwd -P)',
+      'case "$dir/" in "$root/evidence/"*) exit 0 ;; *) exit 1 ;; esac',
+    ].join('\n');
+    return (await this.exec(script)).exitCode === 0;
+  }
+
   /** Pushes the sandbox's HEAD, or another of its refs, to `branch` on GitHub. */
   async push(branch: string, options: { force?: boolean; ref?: string } = {}): Promise<void> {
     const ref = options.ref ?? 'HEAD';
