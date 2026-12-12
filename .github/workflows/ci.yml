@@ -35,7 +35,9 @@ jobs:
       - run: pnpm exec e2e-web install chromium --with-deps
       - run: pnpm test:e2e
         env:
-          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          # The e2e verifier (factory/prompts/e2e-verifier.md): Claude Code on a subscription token or an API key.
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
