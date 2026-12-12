@@ -162,7 +162,7 @@ test.describe('ACP runner', { tags: ['factory'] }, () => {
     expect(output.system).toContain('SYS');
     expect(output.system).toContain('submit_result');
     expect(output.prompt).toBe('Do the task');
-    expect(output.model).toBe('opus[1m]');
+    expect(output.model).toBe('opus');
     expect(output.effort).toBe('high');
   });
 
@@ -170,7 +170,7 @@ test.describe('ACP runner', { tags: ['factory'] }, () => {
     const message = await failure(run({ script: [[{ echo: true }]], agent: { model: 'gpt-9' } }));
 
     expect(message).toContain('gpt-9');
-    expect(message).toContain('opus[1m]');
+    expect(message).toContain('default, opus, sonnet');
   });
 
   test('a later prompt continues the same session', async ({ run }) => {

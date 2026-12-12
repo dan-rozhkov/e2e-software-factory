@@ -188,14 +188,18 @@ export class AgentSession {
       name?: string;
       description?: string | null;
     }[];
-    // `claude-opus-5-5` also matches an entry that says `Opus 5.5`.
+    // `claude-opus-5-5` also matches an entry named `Opus 5.5`. Values and names come before
+    // descriptions: a `default` entry describes the model it stands for.
     const targets = [plain(wanted), plain(wanted).replace(/^claude/, '')].filter(Boolean);
-    const mentions = (entry: (typeof values)[number], target: string) =>
-      [entry.value, entry.name, entry.description].some((text) => plain(text).includes(target));
+    const mentions = (texts: (string | null | undefined)[], target: string) =>
+      texts.some((text) => plain(text).includes(target));
+    const byField = (field: (entry: (typeof values)[number]) => (string | null | undefined)[]) =>
+      targets.map((target) => values.find((entry) => mentions(field(entry), target))).find(Boolean);
     const match =
       values.find((entry) => entry.value === wanted) ??
       values.find((entry) => targets.includes(plain(entry.value))) ??
-      targets.map((target) => values.find((entry) => mentions(entry, target))).find(Boolean);
+      byField((entry) => [entry.value, entry.name]) ??
+      byField((entry) => [entry.description]);
     if (!match) {
       throw new Error(
         `${this.harness} does not offer ${what} ${wanted}; it offers ${values.map((entry) => entry.value).join(', ')}`,

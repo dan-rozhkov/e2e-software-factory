@@ -125,8 +125,10 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
             type: 'select',
             currentValue: 'default',
             options: [
-              { value: 'default', name: 'Default' },
-              { value: 'opus[1m]', name: 'Opus 5.5', description: 'claude-opus-5-5 with 1M context' },
+              // As claude-agent-acp lists them: the default names the model it stands for.
+              { value: 'default', name: 'Default (recommended)', description: 'Opus 5.5' },
+              { value: 'opus', name: 'Opus 5.5', description: 'For complex work and everyday tasks' },
+              { value: 'sonnet', name: 'Sonnet 5.5', description: 'Most efficient for simpler tasks' },
             ],
           },
           {
