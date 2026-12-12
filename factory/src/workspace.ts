@@ -28,7 +28,7 @@ export class Workspace {
     this.repo = repo;
     this.githubToken = githubToken;
     // The e2e browser runs next to the app, in the same sandbox.
-    this.appUrl = `http://localhost:${config.e2e.appPort}`;
+    this.appUrl = `http://127.0.0.1:${config.e2e.appPort}`;
   }
 
   static async create(options: {

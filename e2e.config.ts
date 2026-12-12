@@ -40,7 +40,8 @@ function agent(): NonNullable<E2EConfig['agents']>[string] {
 }
 
 const port = Number(process.env.APP_PORT ?? 5173);
-const localUrl = `http://localhost:${port}`;
+// 127.0.0.1, not localhost: in the sandbox image Node resolves localhost to ::1 first.
+const localUrl = `http://127.0.0.1:${port}`;
 
 export default {
   agents: { default: agent() },
@@ -53,7 +54,7 @@ export default {
         readyUrl: localUrl,
         command: {
           executable: 'pnpm',
-          args: ['dev', '--port', String(port), '--strictPort'],
+          args: ['dev', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
           reuseExisting: true,
           log: '.e2e/logs/app.log',
         },
