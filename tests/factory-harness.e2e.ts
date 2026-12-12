@@ -191,3 +191,30 @@ test.describe('telemetry', { tags: ['factory'] }, () => {
     }
   });
 });
+
+test.describe('CI and the model limit', { tags: ['factory'] }, () => {
+  test('commits the replay cache, and runs only tests without agent steps when only docs changed', () => {
+    const ci = read('.github/workflows/ci.yml');
+
+    expect(read('.gitignore')).not.toMatch(/^\.e2e\/cache\/$/m);
+    expect(ci).toContain(
+      "pnpm test:e2e ${{ steps.changes.outputs.docs_only == 'true' && '--tag docs,factory' || '' }}",
+    );
+    expect(ci).toContain("if: steps.changes.outputs.docs_only != 'true'");
+  });
+
+  test('counts only top-level Markdown and docs/ as documentation, not prompts', () => {
+    const ci = read('.github/workflows/ci.yml');
+    const pattern = new RegExp(ci.match(/grep -qvE '([^']+)'/)![1]!);
+
+    for (const path of ['README.md', 'roadmap.md', 'docs/guide.md']) expect(pattern.test(path), path).toBe(true);
+    for (const path of [
+      'factory/prompts/e2e-verifier.md',
+      '.agents/skills/e2e/SKILL.md',
+      'src/main.ts',
+      'tests/todos.e2e.ts',
+    ]) {
+      expect(pattern.test(path), path).toBe(false);
+    }
+  });
+});

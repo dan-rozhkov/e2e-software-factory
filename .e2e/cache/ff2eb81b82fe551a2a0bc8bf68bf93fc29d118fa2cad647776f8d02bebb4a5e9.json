@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "trace-1",
+  "createdAt": "2026-12-12T15:40:28.116Z",
+  "payload": {
+    "actions": [
+      {
+        "name": "type",
+        "summary": "type \"Write the release notes\" into textbox \"New todo\"",
+        "target": {
+          "role": "textbox",
+          "name": "New todo",
+          "placeholder": "What needs doing?"
+        },
+        "value": "Write the release notes"
+      },
+      {
+        "name": "tap",
+        "summary": "tap button \"Add\"",
+        "target": {
+          "role": "button",
+          "name": "Add"
+        }
+      }
+    ],
+    "executor": {
+      "name": "claude-code",
+      "version": "1"
+    },
+    "recordedFor": {
+      "testId": "tests/todos.e2e.ts::todos::deletes%20a%20todo",
+      "targetId": "web",
+      "instructionDigest": "cbd7db4496bcf73855f2422df0394721c4078d4b997117823a554f13c9fb1e03",
+      "paramsDigest": "9cb1bcdc2a4dc42eef972a45eb652979ae48ba6a7a8d53ce4f921b63af10d804",
+      "callIndex": 0,
+      "agent": "default"
+    },
+    "summary": "Added todo \"Write the release notes\"; list now shows \"Book the venue\" and \"Write the release notes\", status \"2 remaining\". Input cleared.",
+    "startPath": "/",
+    "endPath": "/",
+    "endAnchors": [
+      {
+        "role": "status",
+        "name": "Remaining",
+        "text": "2 remaining"
+      },
+      {
+        "role": "checkbox",
+        "name": "Write the release notes"
+      },
+      {
+        "text": "Write the release notes"
+      },
+      {
+        "role": "button",
+        "name": "Delete Write the release notes",
+        "text": "Delete"
+      },
+      {
+        "role": "listitem",
+        "name": "Write the release notes Delete Write the release notes"
+      }
+    ],
+    "goneAnchors": [
+      {
+        "role": "status",
+        "name": "Remaining",
+        "text": "1 remaining"
+      }
+    ],
+    "endWaitMs": 12903,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "9554486538ea5a2fa5251e3b8eef264a33e0c6388af52e09f39fdeac217f2066",
+      "platform": "web",
+      "engineName": "web",
+      "engineSpiVersion": 1,
+      "appIdentity": "9edf70e2569a374a4af43fd6b2c8b082635cfaf6a385ea101092f148d5894ee3",
+      "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}

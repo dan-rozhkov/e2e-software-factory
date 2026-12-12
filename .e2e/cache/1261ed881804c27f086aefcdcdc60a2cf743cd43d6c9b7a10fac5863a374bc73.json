@@ -1,0 +1,68 @@
+{
+  "schemaVersion": "trace-1",
+  "createdAt": "2026-12-12T15:41:14.296Z",
+  "payload": {
+    "actions": [
+      {
+        "name": "check",
+        "summary": "check checkbox \"Write the release notes\"",
+        "target": {
+          "role": "checkbox",
+          "name": "Write the release notes"
+        },
+        "checked": true
+      }
+    ],
+    "executor": {
+      "name": "claude-code",
+      "version": "1"
+    },
+    "recordedFor": {
+      "testId": "tests/remaining.e2e.ts::remaining%20count::shows%20zero%20when%20every%20todo%20is%20done",
+      "targetId": "web",
+      "instructionDigest": "1c1126c7ae290359cbb3374cae5817efca1d4a552176ccd04235f12ded5addd3",
+      "paramsDigest": "9cb1bcdc2a4dc42eef972a45eb652979ae48ba6a7a8d53ce4f921b63af10d804",
+      "callIndex": 0,
+      "agent": "default"
+    },
+    "summary": "Checked the \"Write the release notes\" checkbox; it now shows [checked] and status reads \"0 remaining\".",
+    "startPath": "/",
+    "endPath": "/",
+    "endAnchors": [
+      {
+        "role": "status",
+        "name": "Remaining",
+        "text": "0 remaining"
+      },
+      {
+        "role": "checkbox",
+        "name": "Write the release notes",
+        "states": [
+          "checked"
+        ]
+      }
+    ],
+    "goneAnchors": [
+      {
+        "role": "status",
+        "name": "Remaining",
+        "text": "1 remaining"
+      },
+      {
+        "role": "checkbox",
+        "name": "Write the release notes"
+      }
+    ],
+    "endWaitMs": 12736,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "9554486538ea5a2fa5251e3b8eef264a33e0c6388af52e09f39fdeac217f2066",
+      "platform": "web",
+      "engineName": "web",
+      "engineSpiVersion": 1,
+      "appIdentity": "9edf70e2569a374a4af43fd6b2c8b082635cfaf6a385ea101092f148d5894ee3",
+      "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}
