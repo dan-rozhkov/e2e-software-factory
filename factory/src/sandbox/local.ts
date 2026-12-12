@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { ROOT } from '../config.ts';
 import { run, wrapChild } from './process.ts';
 import type { ExecOptions, ExecResult, Sandbox, SandboxProcess } from './types.ts';
 
@@ -16,6 +17,7 @@ export class LocalSandbox implements Sandbox {
   readonly id: string;
   readonly home = homedir();
   readonly root: string;
+  readonly toolsDir = resolve(ROOT, 'factory/src/acp');
 
   private constructor(root: string) {
     this.root = root;

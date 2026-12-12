@@ -182,37 +182,35 @@ function block(content) {
 function message(entry) {
   const at = new Date(entry.at).toLocaleTimeString();
   if (entry.log) return '<div class="msg log"><details><summary>' + at + ' · log</summary><pre>' + esc(entry.log) + '</pre></details></div>';
-  const m = entry.message;
-  const sub = m.parent_tool_use_id ? ' <em>(subagent)</em>' : '';
-  if (m.type === 'system' && m.subtype === 'init') {
-    return '<div class="msg"><div class="head"><span>session ' + esc(m.session_id) + ' · ' + esc(m.model) + ' · ' + (m.tools || []).length + ' tools · MCP ' +
-      esc((m.mcp_servers || []).map((s) => s.name + ':' + s.status).join(', ')) + '</span><span>' + at + '</span></div></div>';
-  }
-  if (m.type === 'assistant') {
-    return (m.message.content || []).map((c) => {
-      if (c.type === 'text') return '<div class="msg text"><div class="head"><span>assistant' + sub + '</span><span>' + at + '</span></div><pre>' + esc(c.text) + '</pre></div>';
-      if (c.type === 'thinking') return c.thinking ? '<div class="msg"><details><summary>thinking' + sub + '</summary><pre>' + esc(c.thinking) + '</pre></details></div>' : '';
-      if (c.type === 'tool_use') {
-        const input = c.input || {};
-        const short = input.command || input.file_path || input.pattern || input.url || input.description || '';
-        return '<div class="msg tool"><details><summary><b>' + esc(c.name) + '</b>' + sub + ' ' + esc(String(short).slice(0, 160)) + ' <span style="float:right">' + at + '</span></summary><pre>' + esc(JSON.stringify(input, null, 2)) + '</pre></details></div>';
-      }
+  const head = (label) => '<div class="head"><span>' + label + '</span><span>' + at + '</span></div>';
+  switch (entry.kind) {
+    case 'session':
+      return '<div class="msg">' + head('session ' + esc(entry.sessionId) + ' · ' + esc(entry.agent || '') + ' · ' + esc(entry.model || '') + (entry.effort ? ' · ' + esc(entry.effort) : '')) + '</div>';
+    case 'prompt':
+      return '<div class="msg"><details><summary>prompt</summary><pre>' + esc(entry.text) + '</pre></details></div>';
+    case 'message':
+      return '<div class="msg text">' + head('assistant') + '<pre>' + esc(entry.text) + '</pre></div>';
+    case 'thought':
+      return '<div class="msg"><details><summary>thinking</summary><pre>' + esc(entry.text) + '</pre></details></div>';
+    case 'tool': {
+      const input = entry.input || {};
+      const short = input.command || input.file_path || input.path || input.pattern || input.url || input.description || '';
+      return '<div class="msg ' + (entry.status === 'failed' ? 'error' : 'tool') + '"><details><summary><b>' + esc(entry.title) + '</b> ' + esc(String(short).slice(0, 160)) +
+        ' <span style="float:right">' + esc(entry.status) + ' · ' + at + '</span></summary><pre>' + esc(JSON.stringify(input, null, 2)) + '</pre>' +
+        (entry.output !== undefined ? block(entry.output) : '') + '</details></div>';
+    }
+    case 'permission':
+      return '<div class="msg ' + (entry.outcome === 'allowed' ? 'log' : 'error') + '">' + head('permission ' + esc(entry.outcome) + ': ' + esc(entry.title)) + '</div>';
+    case 'turn':
+      return '<div class="msg ' + (entry.stopReason === 'end_turn' ? 'result' : 'error') + '">' + head('turn ended: ' + esc(entry.stopReason) + ' · ' + Math.round(entry.durationMs / 1000) + 's' +
+        (entry.costUsd != null ? ' · $' + Number(entry.costUsd).toFixed(2) : '')) + '</div>';
+    case 'result':
+      return '<div class="msg result"><details open><summary>structured output</summary><pre>' + esc(JSON.stringify(entry.output, null, 2)) + '</pre></details></div>';
+    case 'notice':
+      return '<div class="msg error">' + head(esc(entry.text)) + '</div>';
+    default:
       return '';
-    }).join('');
   }
-  if (m.type === 'user') {
-    const content = m.message && m.message.content;
-    if (typeof content === 'string') return '<div class="msg"><details><summary>prompt</summary><pre>' + esc(content) + '</pre></details></div>';
-    return (content || []).filter((c) => c.type === 'tool_result').map((c) =>
-      '<div class="msg ' + (c.is_error ? 'error' : 'log') + '"><details><summary>tool result' + (c.is_error ? ' (error)' : '') + sub + '</summary>' + block(c.content) + '</details></div>').join('');
-  }
-  if (m.type === 'result') {
-    return '<div class="msg ' + (m.subtype === 'success' ? 'result' : 'error') + '"><div class="head"><span>result: ' + esc(m.subtype) + ' · ' + m.num_turns + ' turns · ' +
-      Math.round(m.duration_ms / 1000) + 's · $' + Number(m.total_cost_usd).toFixed(2) + '</span><span>' + at + '</span></div>' +
-      (m.structured_output ? '<details open><summary>structured output</summary><pre>' + esc(JSON.stringify(m.structured_output, null, 2)) + '</pre></details>' : '') +
-      (m.errors && m.errors.length ? '<pre>' + esc(m.errors.join('\\n')) + '</pre>' : '') + '</div>';
-  }
-  return '';
 }
 
 function artifactList(id) {
@@ -223,7 +221,7 @@ function artifactList(id) {
   return '<h3>Artifacts</h3><div class="artifacts">' + media.map((f) => '<figure>' +
       (/\\.(webm|mp4)$/i.test(f) ? '<video controls src="' + encodeURI(f) + '"></video>' : '<a href="' + encodeURI(f) + '"><img src="' + encodeURI(f) + '"></a>') +
       '<figcaption>' + esc(f.split('/').pop()) + '</figcaption></figure>').join('') + '</div>' +
-    (docs.length ? '<p>e2e verification (GPT-6 Luna): ' + docs.map((f) => '<a href="' + encodeURI(f) + '">' + esc(f.split('/').slice(-2).join('/')) + '</a>').join(' · ') + '</p>' : '');
+    (docs.length ? '<p>e2e verification: ' + docs.map((f) => '<a href="' + encodeURI(f) + '">' + esc(f.split('/').slice(-2).join('/')) + '</a>').join(' · ') + '</p>' : '');
 }
 
 function detail() {

@@ -14,6 +14,7 @@ export const CONTAINER_LABEL = 'e2e-factory';
 export class DockerSandbox implements Sandbox {
   readonly id: string;
   readonly home: string;
+  readonly toolsDir = '/opt/factory';
 
   private constructor(id: string, home: string) {
     this.id = id;
