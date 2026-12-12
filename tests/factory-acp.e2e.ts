@@ -141,6 +141,18 @@ test.describe('ACP runner', { tags: ['factory'] }, () => {
     expect(output.outcome).toBe('allow_always');
   });
 
+  test('puts a read-only agent in the harness mode that asks before every edit', async ({ run }) => {
+    const { output } = await run<{ mode: string }>({ script: [[{ echo: true }]], agent: { readOnly: true } });
+
+    expect(output.mode).toBe('read-only');
+  });
+
+  test('puts an agent that may write in the harness mode that never stops to ask', async ({ run }) => {
+    const { output } = await run<{ mode: string }>({ script: [[{ echo: true }]] });
+
+    expect(output.mode).toBe('agent-full-access');
+  });
+
   test('sends the role prompt as the system prompt and selects the model and effort', async ({ run }) => {
     const { output } = await run<Record<string, unknown>>({
       script: [[{ echo: true }]],

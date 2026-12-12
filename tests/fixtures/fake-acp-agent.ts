@@ -27,6 +27,7 @@ let nextId = 1000;
 let system: string | null = null;
 let model = 'default';
 let effort = 'default';
+let mode = 'agent';
 let cancel: (() => void) | undefined;
 const waiting = new Map<number, (result: unknown) => void>();
 
@@ -68,7 +69,7 @@ async function play(actions: Action[], text: string): Promise<string> {
     if (action.submitCodex !== undefined) {
       submit({ server: 'factory', tool: 'submit_result', arguments: action.submitCodex }, { is_mcp_tool_call: true });
     }
-    if (action.echo) submit({ system, prompt: text, prompts, model, effort }, claudeMeta);
+    if (action.echo) submit({ system, prompt: text, prompts, model, effort, mode }, claudeMeta);
     if (action.edit !== undefined) {
       const toolCallId = `edit-${nextId++}`;
       const toolCall = { toolCallId, title: `Edit ${action.edit}`, kind: 'edit', status: 'pending' };
@@ -136,12 +137,26 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
             currentValue: 'default',
             options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }],
           },
+          {
+            id: 'mode',
+            name: 'Mode',
+            category: 'mode',
+            type: 'select',
+            currentValue: 'agent',
+            options: [
+              { value: 'read-only' },
+              { value: 'workspace-write' },
+              { value: 'agent' },
+              { value: 'agent-full-access' },
+            ],
+          },
         ],
       };
     }
     case 'session/set_config_option':
       if (params.configId === 'model') model = String(params.value);
       if (params.configId === 'effort') effort = String(params.value);
+      if (params.configId === 'mode') mode = String(params.value);
       return { configOptions: [] };
     case 'session/prompt': {
       const blocks = params.prompt as { type: string; text?: string }[];

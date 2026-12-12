@@ -11,7 +11,7 @@ export type Status = 'running' | 'passed' | 'failed' | 'skipped';
 
 /** One line of an agent's transcript, condensed from the ACP session updates. */
 export type TranscriptEntry =
-  | { kind: 'session'; sessionId: string; agent?: string; model?: string; effort?: string }
+  | { kind: 'session'; sessionId: string; agent?: string; model?: string; effort?: string; mode?: string }
   | { kind: 'prompt'; text: string }
   | { kind: 'message'; text: string }
   | { kind: 'thought'; text: string }

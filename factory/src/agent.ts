@@ -32,6 +32,10 @@ const RESULT_INSTRUCTIONS = `# Finishing
 
 End every turn by calling the \`${RESULT_TOOL}\` tool of the \`${RESULT_SERVER}\` MCP server with your whole result; its input schema is the result format. If it reports problems, fix them and call it again. If you cannot call tools, end your last message with the result as one \`\`\`json block instead.`;
 
+/** Permission modes, most wanted first: Codex, Claude Code, OpenCode. */
+const READ_ONLY_MODES = ['read-only', 'default', 'plan'];
+const WRITE_MODES = ['agent-full-access', 'bypassPermissions', 'build'];
+
 /** Lowercase letters and digits only, for loose matching of model and effort names. */
 function plain(text: string | null | undefined): string {
   return (text ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -134,12 +138,14 @@ export class AgentSession {
       const configOptions = created.configOptions ?? [];
       const model = await session.select(configOptions, 'model', agent.model);
       const effort = await session.select(configOptions, 'effort', agent.effort);
+      const mode = await session.selectMode(configOptions);
       stage.record({
         kind: 'session',
         sessionId: created.sessionId,
         agent: init.agentInfo?.name ?? agent.harness,
         ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
+        ...(mode ? { mode } : {}),
       });
       return session;
     } catch (error) {
@@ -201,6 +207,30 @@ export class AgentSession {
       value: match.value,
     });
     return match.value;
+  }
+
+  /**
+   * Picks the harness's permission mode. A read-only agent gets the mode that asks before every
+   * edit, so the factory can refuse it; any other agent gets the mode that never stops to ask:
+   * the sandbox is its boundary. Keeps the harness default when no known mode is offered.
+   */
+  private async selectMode(options: SessionConfigOption[]): Promise<string | undefined> {
+    const option = options.find((entry) => entry.category === 'mode' || entry.id === 'mode');
+    if (!option || option.type !== 'select') return undefined;
+    const values = option.options.flatMap((entry) => ('group' in entry ? entry.options : [entry])) as {
+      value: string;
+    }[];
+    const preferred = this.agent.readOnly ? READ_ONLY_MODES : WRITE_MODES;
+    const match = preferred.find((wanted) => values.some((entry) => entry.value === wanted));
+    if (!match) return undefined;
+    if (match !== option.currentValue) {
+      await this.connection.request('session/set_config_option', {
+        sessionId: this.id,
+        configId: option.id,
+        value: match,
+      });
+    }
+    return match;
   }
 
   answerPermission(request: RequestPermissionRequest): unknown {
