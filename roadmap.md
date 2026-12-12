@@ -91,6 +91,28 @@ Today the factory reads GitHub issues and talks back on them. With an issue-sour
 - ✅ The verifier on Codex or Claude over ACP, or on Anthropic or any OpenAI-compatible URL with a key.
 - 🟢 Local models (Ollama, vLLM, LM Studio) through OpenCode or the `openai-compatible` verifier.
 
+## Testing
+
+How well the factory proves a change, measured against the usual kinds of testing. Agents write the tests here, so the question is not only "are there tests" but "would they catch a bug".
+
+| Kind                                 | Today                                                                                                                                                                                                               | Status |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| Integration and end-to-end tests     | Every acceptance criterion needs an e2e test; the gate refuses work without a changed test file and a screenshot; the reviewer reruns the whole suite with `--no-cache` and audits each test against its criterion. | ✅     |
+| Snapshot and golden tests            | Screenshots and recordings are evidence for people, not assertions. The e2e cache of agent steps replays recorded verifier decisions, which is close to a golden run.                                               | 🟡     |
+| Property-based testing, fuzzing      | Only `e2e explore`: the reviewer probes the changed behavior as an agent. Nothing generates inputs systematically.                                                                                                  | 🟡     |
+| Model-based and differential testing | None. Contract tests do not apply while the app has no API.                                                                                                                                                         | 🔴     |
+| Mutation testing                     | None automated. The reviewer judges by reading whether a test "would fail without the change".                                                                                                                      | 🔴     |
+
+Planned, cheapest and most useful first:
+
+1. 🟢 **Revert check, the cheapest mutation test.** Between the implementer and the reviewer, the factory puts the changed source files back to the base branch, keeps the new tests, and runs them: they must fail. A test that passes without the change goes back to the implementer. Deterministic, no model involved, and it catches the commonest flaw of agent-written tests: asserting the starting state, or nothing. It belongs in the gate (`gate()` in `factory/src/pipeline.ts`).
+2. 🟢 **Property-based tests for pure logic.** State changes live in pure functions (`src/todos.ts`), which suit fast-check: for example, clearing completed todos keeps the open ones in order, a second clear changes nothing, and the remaining count is unchanged. The planner and implementer prompts ask for properties of every changed pure function. If e2e can run code-only tests, as it appears to, no new runner is needed.
+3. 🟡 **Model-based UI tests.** fast-check generates random sequences of add, toggle, delete, clear, and reload; each runs in the browser and on a plain model of the list, and the two states are compared after every step. Finds the state-sync bugs a planner lists as risks.
+4. 🟡 **Mutation testing on the changed lines.** Stryker, scoped to the diff, with the fast property tests killing the mutants; browser tests are too slow for every mutant. After 1 and 2.
+5. 🟡 **Visual golden screenshots** of the key screens, so an accidental layout change fails a test. The cost: an agent has to update the baselines on every intended UI change.
+
+Differential testing can wait: running the whole suite on the branch already catches regressions of old behavior.
+
 ## Reliability
 
 - ✅ Checkpoints: unfinished implementer work is pushed every 5 minutes and when a run stops; the next run continues it.
