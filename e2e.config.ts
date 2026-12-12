@@ -45,6 +45,8 @@ const localUrl = `http://127.0.0.1:${port}`;
 
 export default {
   agents: { default: agent() },
+  // Codex takes longer per agent step than Claude Code: a test of several steps needs more than the default.
+  ...(verifier.provider === 'acp-codex' ? { timeout: 5 * 60 * 1000 } : {}),
   targets: [
     {
       // Chromium runs next to the app: on this machine, or inside the factory's sandbox.
