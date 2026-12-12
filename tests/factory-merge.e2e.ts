@@ -16,7 +16,10 @@ const issue = { number: 12, title: 'Show the remaining count', body: '', html_ur
 const plan = { title: 'Show the remaining count' } as Plan;
 
 /** A sandbox that answers git commands and logs every command it runs. */
-function fakeWorkspace(answers: Record<string, string> = {}): {
+function fakeWorkspace(
+  answers: Record<string, string> = {},
+  pushRefusal = '',
+): {
   workspace: Workspace;
   commands: string[];
   hostGit: string[][];
@@ -57,6 +60,11 @@ function fakeWorkspace(answers: Record<string, string> = {}): {
       hostGit.push(args);
       // Host git writes the bundle it is asked for.
       if (args.includes('bundle')) writeFileSync(args[args.indexOf('-q') + 1]!, '');
+      if (pushRefusal && args.includes('push')) {
+        const message = pushRefusal;
+        pushRefusal = '';
+        return { exitCode: 1, stdout: '', stderr: message };
+      }
       return { exitCode: 0, stdout: '', stderr: '' };
     },
   });
@@ -165,6 +173,42 @@ test.describe('merger', { tags: ['factory'] }, () => {
       'The factory did not merge: Refused: GitHub reports the pull request as dirty',
     );
     expect(merger.prompts[1]!.sameSession).toBe(true);
+  });
+
+  test('hands a GitHub error during the merge back to the merger, then merges', async () => {
+    const { github, merges } = fakeGitHub();
+    const merge = github.mergePullRequest.bind(github);
+    let failures = 1;
+    github.mergePullRequest = async (...args: Parameters<GitHub['mergePullRequest']>) => {
+      if (failures-- > 0) throw new Error('GitHub 405: Base branch was modified. Review and try the merge again.');
+      return merge(...args);
+    };
+    const merger = fakeMerger([
+      { action: 'merge', reason: 'green' },
+      { action: 'merge', reason: 'try again' },
+    ]);
+
+    const merged = await factoryWith({ github, merger, merge: fakeWorkspace().workspace }).mergeStage(approvedSha);
+
+    expect(merged).toBe(true);
+    expect(merges).toEqual([approvedSha]);
+    expect(merger.prompts[1]!.task).toContain('Base branch was modified');
+    expect(merger.prompts[1]!.sameSession).toBe(true);
+  });
+
+  test('hands a refused push of the merger commit back to the merger', async () => {
+    const { github, merges } = fakeGitHub();
+    const merger = fakeMerger([
+      { action: 'pushed', reason: 'brought the branch up to date' },
+      { action: 'merge', reason: 'merge as is' },
+    ]);
+    const merge = fakeWorkspace({ 'git rev-parse HEAD': 'b'.repeat(40) }, '! [rejected] (non-fast-forward)');
+
+    const merged = await factoryWith({ github, merger, merge: merge.workspace }).mergeStage(approvedSha);
+
+    expect(merged).toBe(true);
+    expect(merges).toEqual([approvedSha]);
+    expect(merger.prompts[1]!.task).toContain('non-fast-forward');
   });
 
   test('blocks the issue after three refused merges', async () => {

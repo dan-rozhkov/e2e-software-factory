@@ -26,6 +26,21 @@ export class AgentError extends Error {
 }
 
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000;
+const USAGE_LIMIT_WAIT_MS = 3 * 60 * 60 * 1000;
+const USAGE_LIMIT_RETRY_MS = 10 * 60 * 1000;
+
+/**
+ * The agent's own words when an error says its subscription's usage limit is reached, the way
+ * Codex (`usageLimitExceeded`) and Claude Code (`usage limit reached`, `hit your limit`) report it.
+ */
+export function usageLimitReason(error: unknown): string | undefined {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!/usageLimitExceeded|usage limit|hit your (usage )?limit/i.test(message)) return undefined;
+  const data = (error as { data?: unknown }).data;
+  const said =
+    typeof data === 'object' && data && 'message' in data ? String((data as { message: unknown }).message) : '';
+  return said || message;
+}
 const EDIT_KINDS = new Set(['edit', 'delete', 'move']);
 
 const RESULT_INSTRUCTIONS = `# Finishing
@@ -45,6 +60,26 @@ function secretValues(env: Record<string, string>): string[] {
   return Object.entries(env)
     .filter(([name, value]) => /KEY|TOKEN|SECRET|PASSWORD|AUTH|CREDENTIAL|HEADERS/i.test(name) && value.length >= 8)
     .map(([, value]) => value);
+}
+
+/** Credentials inside a sign-in file such as `~/.codex/auth.json`: string values under token- or key-like names. */
+export function fileSecrets(content: string): string[] {
+  let data: unknown;
+  try {
+    data = JSON.parse(content);
+  } catch {
+    return [];
+  }
+  const found: string[] = [];
+  const walk = (value: unknown, key: string) => {
+    if (typeof value === 'string') {
+      if (/token|key|secret|password|credential/i.test(key) && value.length >= 8) found.push(value);
+    } else if (value && typeof value === 'object') {
+      for (const [name, entry] of Object.entries(value)) walk(entry, Array.isArray(value) ? key : name);
+    }
+  };
+  walk(data, '');
+  return found;
 }
 
 function plain(text: string | null | undefined): string {
@@ -97,10 +132,15 @@ export class AgentSession {
   }): Promise<AgentSession> {
     const { agent, workspace, config, stage, schema } = options;
     const harness = resolveHarness(config, agent);
-    for (const file of harnessFiles(harness)) await workspace.writeFile(file.to, file.content);
+    const files = harnessFiles(harness);
+    for (const file of files) await workspace.writeFile(file.to, file.content);
 
     const env = { ...harnessEnv(harness), ...options.env };
-    const secrets = secretValues(env);
+    // An agent that prints a sign-in file must not put its tokens in the trace.
+    const secrets = [
+      ...secretValues(env),
+      ...files.flatMap((file) => fileSecrets(Buffer.from(file.content).toString('utf8'))),
+    ];
     stage.hide(secrets);
     const child = workspace.spawn(harness.command, { env });
     let session: AgentSession | undefined;
@@ -139,8 +179,15 @@ export class AgentSession {
       const created = await connection.request<NewSessionResponse>('session/new', {
         cwd: workspace.repoDir,
         mcpServers: [
-          // A live session on the app: screenshots, recordings, and test lines.
-          { name: 'e2e', command: 'pnpm', args: ['exec', 'e2e', 'mcp'], env: [] },
+          // A live session on the app: screenshots, recordings, and test lines. Some agents (Codex) start
+          // MCP servers with an almost empty environment, so the app's address, the verifier's
+          // credentials, and the telemetry opt-out are declared here, not inherited.
+          {
+            name: 'e2e',
+            command: 'pnpm',
+            args: ['exec', 'e2e', 'mcp'],
+            env: Object.entries(options.env).map(([name, value]) => ({ name, value })),
+          },
           {
             name: RESULT_SERVER,
             command: 'node',
@@ -327,7 +374,6 @@ export class AgentSession {
   private async prompt(text: string): Promise<{ stopReason: string; text: string }> {
     const timeoutMs = this.agent.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const full = this.systemInPrompt ? `${this.systemInPrompt}\n\n---\n\n${text}` : text;
-    this.systemInPrompt = undefined;
     this.stage?.record({ kind: 'prompt', text: full });
     this.text = '';
     const costBefore = this.costUsd;
@@ -352,6 +398,8 @@ export class AgentSession {
     });
     try {
       const response = await Promise.race([turn, timedOut]);
+      // Only a turn that ran carried the system prompt: a prompt the agent rejected sends it again.
+      this.systemInPrompt = undefined;
       const message = this.text;
       this.flush();
       this.text = '';
@@ -372,7 +420,12 @@ export class AgentSession {
    * Runs one task and returns the result the agent submitted, checked against `schema`. Without
    * a valid result, it asks once more in the same session, then fails.
    */
-  async run<T>(stage: StageTrace, task: string, schema: Record<string, unknown>): Promise<T> {
+  async run<T>(
+    stage: StageTrace,
+    task: string,
+    schema: Record<string, unknown>,
+    limits: Pick<FactoryConfig['limits'], 'usageLimitWaitMs' | 'usageLimitRetryMs'> = {},
+  ): Promise<T> {
     this.stage = stage;
     stage.hide(this.secrets);
     stage.update({ sessionId: this.id });
@@ -380,7 +433,7 @@ export class AgentSession {
     let request = task;
     for (let attempt = 1; attempt <= 2; attempt++) {
       this.submitted = [];
-      const turn = await this.prompt(request);
+      const turn = await this.promptThroughUsageLimits(request, task, limits);
       if (turn.stopReason === 'refusal') throw new AgentError(`${this.agent.name} refused the task`, this.id);
       const candidates = this.submitted.toReversed();
       // A json block in the message counts only when the agent never called the tool.
@@ -398,6 +451,33 @@ export class AgentSession {
       request = `Your turn ended without a valid result:\n${problems.map((problem) => `- ${problem}`).join('\n')}\n\nCall \`${RESULT_TOOL}\` now with the whole result.`;
     }
     throw new AgentError(`${this.agent.name} returned no valid result: ${problems.join('; ')}`, this.id);
+  }
+
+  /**
+   * Sends a prompt. When the subscription's usage limit stops the turn, waits and asks again in the
+   * same session, so the agent keeps what it did, until the limit lifts or `usageLimitWaitMs` passes.
+   */
+  private async promptThroughUsageLimits(
+    request: string,
+    task: string,
+    limits: Pick<FactoryConfig['limits'], 'usageLimitWaitMs' | 'usageLimitRetryMs'>,
+  ): Promise<{ stopReason: string; text: string }> {
+    const deadline = Date.now() + (limits.usageLimitWaitMs ?? USAGE_LIMIT_WAIT_MS);
+    const retryMs = limits.usageLimitRetryMs ?? USAGE_LIMIT_RETRY_MS;
+    for (;;) {
+      try {
+        return await this.prompt(request);
+      } catch (error) {
+        const reason = usageLimitReason(error);
+        if (!reason || this.connection.closed || Date.now() + retryMs > deadline) throw error;
+        const minutes = Math.round(retryMs / 60_000);
+        const text = `${this.agent.name} hit its usage limit (${reason}); trying again in ${minutes ? `${minutes} min` : `${retryMs} ms`}`;
+        this.stage?.record({ kind: 'notice', text });
+        console.log(`[${this.agent.name}] ${text}`);
+        await new Promise((resolve) => setTimeout(resolve, retryMs));
+        request = `A usage limit stopped your last turn; it has lifted. Continue the task below from where you stopped: the work you already did is still here. Finish as the task says.\n\n${task}`;
+      }
+    }
   }
 
   close(): void {
@@ -471,6 +551,9 @@ export async function runAgent<T>(options: {
         APP_PORT: String(workspace.appPort),
         IS_SANDBOX: '1',
         DISABLE_AUTOUPDATER: '1',
+        // e2e sends anonymous usage telemetry by default: off wherever the factory runs it.
+        E2E_TELEMETRY_DISABLED: '1',
+        DO_NOT_TRACK: '1',
         ...(agent.harness === 'claude'
           ? stage.run.telemetry.claudeEnv(stage.span, {
               'factory.run_id': stage.run.data.id,
@@ -484,7 +567,7 @@ export async function runAgent<T>(options: {
     });
   }
   try {
-    const output = await session.run<T>(stage, options.task, schema);
+    const output = await session.run<T>(stage, options.task, schema, config.limits);
     return { sessionId: session.id, output, session };
   } catch (error) {
     // A session this call opened dies with it; a session passed in belongs to the caller.

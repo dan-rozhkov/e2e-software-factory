@@ -105,6 +105,13 @@ export class Factory {
   private implementation: Implementation | undefined;
   private implementerSession: AgentSession | undefined;
   private pullNumber: number | undefined;
+  /** While true, the implementer's unfinished work is pushed to the branch: until the pull request opens. */
+  private checkpointing = false;
+  /** Set by cleanup: a sandbox that finishes starting after it is removed at once. */
+  private closed = false;
+  private checkpoints: Promise<void> = Promise.resolve();
+  /** Whether this run continues the work an earlier run left in a checkpoint. */
+  private resumed = false;
   private readonly runAgent: typeof runAgent;
   private readonly createWorkspace: (purpose: string) => Promise<Workspace>;
 
@@ -138,8 +145,26 @@ export class Factory {
       await step();
       this.trace.finish('passed');
     } catch (error) {
+      // Keep what the implementer did, so the next run on the issue continues from it.
+      await this.checkpoint();
+      this.checkpointing = false;
       this.trace.finish('failed');
       await this.fail(error as Error);
+    }
+  }
+
+  /** Pushes the implementer's unfinished work to the branch, one push at a time. Never throws. */
+  checkpoint(): Promise<void> {
+    this.checkpoints = this.checkpoints.then(() => this.pushCheckpoint());
+    return this.checkpoints;
+  }
+
+  private async pushCheckpoint(): Promise<void> {
+    if (!this.checkpointing || !this.workspace) return;
+    try {
+      if (await this.workspace.checkpoint(this.branch)) this.trace.event(`Pushed unfinished work to ${this.branch}`);
+    } catch (error) {
+      this.trace.event(`Could not push unfinished work: ${(error as Error).message}`);
     }
   }
 
@@ -164,6 +189,8 @@ export class Factory {
     await this.planStage();
     this.workspace = await opening;
     await this.workspace.execOrThrow(`git checkout -B ${shellQuote(this.branch)}`);
+    this.resumed = await this.workspace.restoreCheckpoint(this.branch);
+    if (this.resumed) this.trace.event(`Continuing the unfinished work on ${this.branch}`);
 
     await this.implementStage();
 
@@ -197,6 +224,7 @@ export class Factory {
   }
 
   async cleanup(): Promise<void> {
+    this.closed = true;
     this.implementerSession?.close();
     await Promise.all(this.workspaces.map((workspace) => workspace.kill()));
   }
@@ -205,6 +233,11 @@ export class Factory {
     const stage = this.trace.stage(`sandbox-${purpose}`);
     try {
       const workspace = await this.createWorkspace(purpose);
+      if (this.closed) {
+        // The run already ended, for example while the implementer's sandbox started during planning.
+        await workspace.kill();
+        throw new Error(`The run ended before the ${purpose} sandbox started`);
+      }
       this.workspaces.push(workspace);
       stage.update({ sandboxId: workspace.id });
       await workspace.clone(ref);
@@ -269,6 +302,23 @@ export class Factory {
   private async implementStage(): Promise<void> {
     const stage = this.trace.stage('implement');
     await this.status.update('Implementing');
+    // An open pull request's head is reviewed work: a checkpoint would replace it with unfinished work.
+    // One whose head already is a checkpoint (this run resumed from it) holds nothing more to lose.
+    const open = await this.github.findOpenPullRequest(this.branch).catch(() => undefined);
+    this.checkpointing = !open || this.resumed;
+    if (!this.checkpointing)
+      this.trace.event(`No checkpoints: pull request #${open!.number} is open on ${this.branch}`);
+    const timer = setInterval(() => void this.checkpoint(), this.config.limits.checkpointMs ?? 5 * 60 * 1000);
+    timer.unref();
+    try {
+      await this.implement(stage);
+    } finally {
+      clearInterval(timer);
+    }
+    await this.publish();
+  }
+
+  private async implement(stage: StageTrace): Promise<void> {
     const { output, sessionId, session } = await this.agent<Implementation>(
       stage,
       'implementer',
@@ -282,6 +332,9 @@ export class Factory {
         evidenceDir: EVIDENCE_DIR,
         checks: renderChecks(this.config),
         e2eCommand: this.config.e2e.command,
+        resume: this.resumed
+          ? 'An earlier run stopped partway through this issue. Its unfinished work is already in the working tree: read `git status` and `git diff` first, keep what is right, and finish the job.'
+          : '',
       },
     );
     this.implementerSession = session;
@@ -289,7 +342,6 @@ export class Factory {
     stage.end('passed', { output, sessionId, summary: output.summary });
     await this.collectE2eArtifacts(this.workspace!, stage);
     await this.gate();
-    await this.publish();
   }
 
   /** Deterministic checks between the implementer and the reviewer. Failures go back to the implementer. */
@@ -355,8 +407,10 @@ export class Factory {
     for (const item of implementation.evidence) {
       if (!evidencePath(item.path)) {
         problems.push(`Evidence file ${item.path} is not under ${EVIDENCE_DIR}/.`);
-      } else if ((await workspace.exec(`test -s ${shellQuote(item.path)}`)).exitCode !== 0) {
-        problems.push(`Evidence file ${item.path} does not exist or is empty.`);
+      } else if (!(await workspace.isEvidenceFile(item.path))) {
+        problems.push(
+          `Evidence file ${item.path} does not exist, is empty, or is a link: save the file itself under ${EVIDENCE_DIR}/.`,
+        );
       }
     }
     return problems;
@@ -383,6 +437,9 @@ export class Factory {
       await workspace.execOrThrow(`git commit -q -m ${shellQuote(message)}`);
     }
     try {
+      // A checkpoint pushed now would replace the pull request's head with unfinished work.
+      this.checkpointing = false;
+      await this.checkpoints;
       await workspace.push(this.branch, { force: true });
     } catch (error) {
       const refusal = workflowPushRefusal((error as Error).message, this.issue.number, this.config.baseBranch);
@@ -571,7 +628,16 @@ export class Factory {
             vars = { refusal, status: await this.pullRequestStatus(approvedSha) };
             continue;
           }
-          await mergeWorkspace.push(this.branch);
+          try {
+            await mergeWorkspace.push(this.branch);
+          } catch (error) {
+            // GitHub's answer goes back to the merger, which can fetch and try again.
+            const refusal = `GitHub refused the push: ${(error as Error).message}`;
+            stage.log(refusal);
+            template = 'retry';
+            vars = { refusal, status: await this.pullRequestStatus(approvedSha) };
+            continue;
+          }
           state.pushedSha = (await mergeWorkspace.execOrThrow('git rev-parse HEAD')).trim();
           stage.end('passed', { output: decision, sessionId: session.id, summary: decision.reason });
           this.trace.event(`The merger pushed ${state.pushedSha.slice(0, 7)}; reviewing again`);
@@ -580,6 +646,7 @@ export class Factory {
           await this.workspace!.execOrThrow(`git reset --hard origin/${shellQuote(this.branch)}`);
           return false;
         }
+        // A GitHub error, such as 405 when the base moved, is a refusal the merger can answer.
         const refusal = await mergeWhenReady({
           github: this.github,
           pullNumber: this.pullNumber!,
@@ -589,7 +656,7 @@ export class Factory {
           requiredChecks: this.config.limits.requiredChecks,
           ciWaitMs: this.config.limits.ciWaitMs,
           state,
-        });
+        }).catch((error: Error) => `GitHub refused the merge: ${error.message}`);
         // Trust GitHub, not the agent's report.
         const pull = await this.github.getPullRequest(this.pullNumber!);
         if (pull.merged || state.mergedSha) {
@@ -606,6 +673,10 @@ export class Factory {
       }
       stage.end('failed', { sessionId: session?.id, error: `refused ${MERGE_ATTEMPTS} times` });
       throw new StopRun(`The merge was refused ${MERGE_ATTEMPTS} times`, this.config.labels.blocked);
+    } catch (error) {
+      // Any other way out still ends the stage, so the trace does not show it as running.
+      if (stage.data.status === 'running') stage.end('failed', { error: (error as Error).message });
+      throw error;
     } finally {
       session?.close();
       await mergeWorkspace.kill();
@@ -681,7 +752,7 @@ export class Factory {
         continue;
       }
       const item = { ...listed, path };
-      if ((await workspace.exec(`test -s ${shellQuote(path)}`)).exitCode !== 0) continue;
+      if (!(await workspace.isEvidenceFile(path))) continue;
       const name = basename(path);
       files.push({ path: `${prefix}/${name}`, content: await workspace.readFile(path), item });
       if (item.kind === 'video') {

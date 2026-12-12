@@ -8,6 +8,10 @@ import { run } from './sandbox/process.ts';
 
 export type { ExecResult } from './sandbox/index.ts';
 
+/** Marks a checkpoint commit: unfinished work the factory pushed so a stopped run loses little. */
+export const CHECKPOINT_TRAILER = 'Factory-Checkpoint: true';
+const CHECKPOINT_MESSAGE = `Unfinished work (factory checkpoint)\n\nThe factory pushed this so a stopped run can continue.\n\n${CHECKPOINT_TRAILER}`;
+
 export function shellQuote(value: string): string {
   return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'"'"'`)}'`;
 }
@@ -169,14 +173,72 @@ export class Workspace {
     );
   }
 
-  /** Pushes the sandbox's HEAD to `branch` on GitHub. */
-  async push(branch: string, options: { force?: boolean } = {}): Promise<void> {
+  /**
+   * Force-pushes the working tree, committed or not, to `branch` as one checkpoint commit on top of
+   * HEAD. It goes through a temporary index, so the agent's index, HEAD, and files stay as they
+   * are. Returns false when nothing changed since the last checkpoint.
+   */
+  async checkpoint(branch: string): Promise<boolean> {
+    const script = [
+      'set -e',
+      'index=$(mktemp)',
+      'trap \'rm -f "$index"\' EXIT',
+      'cp "$(git rev-parse --git-path index)" "$index" 2>/dev/null || true',
+      'GIT_INDEX_FILE="$index" git add -A',
+      'tree=$(GIT_INDEX_FILE="$index" git write-tree)',
+      'last=$(git rev-parse -q --verify "refs/factory/checkpoint^{tree}" 2>/dev/null || true)',
+      'if [ -z "$last" ] && [ "$tree" = "$(git rev-parse "HEAD^{tree}")" ]; then exit 0; fi',
+      'if [ "$tree" = "$last" ] && [ "$(git rev-parse refs/factory/checkpoint~1)" = "$(git rev-parse HEAD)" ]; then exit 0; fi',
+      'export GIT_AUTHOR_NAME="$(git config user.name || echo \'e2e software factory\')"',
+      'export GIT_AUTHOR_EMAIL="$(git config user.email || echo factory@localhost)"',
+      'export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"',
+      `commit=$(git commit-tree "$tree" -p HEAD -m ${shellQuote(CHECKPOINT_MESSAGE)})`,
+      'git update-ref refs/factory/checkpoint "$commit"',
+      'echo "$commit"',
+    ].join('\n');
+    const commit = (await this.execOrThrow(script)).trim();
+    if (!commit) return false;
+    await this.push(branch, { force: true, ref: 'refs/factory/checkpoint' });
+    return true;
+  }
+
+  /**
+   * When `origin/<branch>` ends in a checkpoint, puts its work back into the working tree, uncommitted,
+   * on top of the commit it was taken from. Returns whether it did.
+   */
+  async restoreCheckpoint(branch: string): Promise<boolean> {
+    const ref = shellQuote(`refs/remotes/origin/${branch}`);
+    const message = await this.exec(`git log -1 --format=%B ${ref}`);
+    if (message.exitCode !== 0 || !message.stdout.includes(CHECKPOINT_TRAILER)) return false;
+    await this.execOrThrow(`git reset -q --hard ${ref} && git reset -q HEAD~1`);
+    return true;
+  }
+
+  /**
+   * Whether `path` is a non-empty regular file inside the repository's `evidence/` directory:
+   * not a link, and not reached through a linked directory, so evidence cannot point at a
+   * sign-in file or anything else outside it.
+   */
+  async isEvidenceFile(path: string): Promise<boolean> {
+    const script = [
+      `p=${shellQuote(path)}`,
+      '[ -f "$p" ] && [ ! -L "$p" ] && [ -s "$p" ] || exit 1',
+      'dir=$(cd "$(dirname -- "$p")" && pwd -P) || exit 1',
+      'root=$(pwd -P)',
+      'case "$dir/" in "$root/evidence/"*) exit 0 ;; *) exit 1 ;; esac',
+    ].join('\n');
+    return (await this.exec(script)).exitCode === 0;
+  }
+
+  /** Pushes the sandbox's HEAD, or another of its refs, to `branch` on GitHub. */
+  async push(branch: string, options: { force?: boolean; ref?: string } = {}): Promise<void> {
+    const ref = options.ref ?? 'HEAD';
     const bundle = `${this.repoDir}.out.bundle`;
-    await this.execOrThrow(`git bundle create -q ${shellQuote(bundle)} HEAD`);
+    await this.execOrThrow(`git bundle create -q ${shellQuote(bundle)} ${shellQuote(ref)}`);
     const mirror = await this.mirrorDir();
     const local = join(mirror, 'in.bundle');
     writeFileSync(local, await this.sandbox.readFile(bundle));
-    await this.git(['-C', mirror, 'fetch', '-q', local, '+HEAD:refs/factory/push'], 'git bundle unbundle');
+    await this.git(['-C', mirror, 'fetch', '-q', local, `+${ref}:refs/factory/push`], 'git bundle unbundle');
     rmSync(local, { force: true });
     const force = options.force ? ['--force'] : [];
     await this.git(

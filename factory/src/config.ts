@@ -49,6 +49,16 @@ export type FactoryConfig = {
      * Omitted or empty: merge once nothing is pending or failing, even if no check ran.
      */
     requiredChecks?: string[];
+    /**
+     * How often the implementer's unfinished work is pushed to its branch, in ms, until the pull
+     * request opens; a run that stops also pushes it. The next run on the issue continues from it.
+     * Default 5 minutes.
+     */
+    checkpointMs?: number;
+    /** How long an agent that hit its subscription's usage limit waits for it to lift, in ms. Default 3 hours; 0 stops at once. */
+    usageLimitWaitMs?: number;
+    /** How often a waiting agent tries again, in ms. Default 10 minutes. */
+    usageLimitRetryMs?: number;
   };
   git: {
     branchPrefix: string;

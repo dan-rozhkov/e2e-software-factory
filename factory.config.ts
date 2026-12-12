@@ -59,6 +59,11 @@ export default defineFactoryConfig({
     // GITHUB_TOKEN don't trigger CI, so list names only when FACTORY_GITHUB_TOKEN is set, e.g.
     // requiredChecks: ['Lint, format, typecheck', 'e2e'],
     requiredChecks: [],
+    // Push the implementer's unfinished work every 5 minutes, so a stopped run loses little.
+    checkpointMs: 5 * 60 * 1000,
+    // An agent that hits its subscription's usage limit tries again every 10 minutes for up to 3 hours.
+    usageLimitWaitMs: 3 * 60 * 60 * 1000,
+    usageLimitRetryMs: 10 * 60 * 1000,
   },
   git: {
     branchPrefix: 'factory/',

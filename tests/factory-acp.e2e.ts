@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test as base, expect } from 'e2e';
-import { runAgent, type AgentSession } from '../factory/src/agent.ts';
+import { fileSecrets, runAgent, usageLimitReason, type AgentSession } from '../factory/src/agent.ts';
 import type { FactoryConfig } from '../factory/src/config.ts';
 import type { AgentPrompt } from '../factory/src/prompts.ts';
 import { LocalSandbox } from '../factory/src/sandbox/local.ts';
@@ -35,6 +35,7 @@ type Run = <T>(options: {
   agent?: Partial<AgentPrompt>;
   session?: AgentSession;
   env?: Record<string, string>;
+  limits?: Partial<FactoryConfig['limits']>;
 }) => Promise<{ output: T; session: AgentSession; stage: StageTrace; transcript: () => string }>;
 
 /** Runs the factory's ACP runner against the scripted fake agent in a local sandbox. */
@@ -54,13 +55,13 @@ const test = base.extend<{ run: Run }>({
     );
     const sessions: AgentSession[] = [];
     try {
-      await use(async ({ script, schema = anything, agent = {}, session, env = {} }) => {
+      await use(async ({ script, schema = anything, agent = {}, session, env = {}, limits = {} }) => {
         const stage = trace.stage('agent');
         const result = await runAgent({
           agent: { name: 'implementer', harness: 'fake', system: 'SYS', ...agent },
           task: 'Do the task',
           workspace,
-          config,
+          config: { ...config, limits: { ...config.limits, ...limits } },
           stage,
           schema,
           session,
@@ -87,6 +88,58 @@ async function failure(promise: Promise<unknown>): Promise<string> {
 }
 
 test.describe('ACP runner', { tags: ['factory'] }, () => {
+  test('waits out a usage limit, then continues the task in the same session', async ({ run }) => {
+    const { output, transcript } = await run<{ prompt: string; prompts: number }>({
+      script: [[{ usageLimit: true }], [{ echo: true }]],
+      limits: { usageLimitRetryMs: 50, usageLimitWaitMs: 5_000 },
+    });
+
+    expect(output.prompts).toBe(2);
+    expect(output.prompt).toContain('usage limit');
+    expect(output.prompt).toContain('Do the task');
+    expect(transcript()).toContain('hit its usage limit');
+  });
+
+  test('keeps the role in the prompt it sends again after a usage limit, when the harness takes no system prompt', async ({
+    run,
+  }) => {
+    const { output } = await run<{ prompt: string; prompts: number; system: string | null }>({
+      script: [[{ usageLimit: true }], [{ echo: true }]],
+      limits: { usageLimitRetryMs: 50, usageLimitWaitMs: 5_000 },
+      env: { FAKE_ACP_NO_SYSTEM_PROMPT: '1' },
+    });
+
+    expect(output.system).toBeNull();
+    expect(output.prompts).toBe(2);
+    expect(output.prompt).toContain('SYS');
+    expect(output.prompt).toContain('Do the task');
+  });
+
+  test('gives the e2e MCP server the app’s address, the verifier’s credentials, and the telemetry opt-out', async ({
+    run,
+  }) => {
+    const { output } = await run<{ e2eEnv: Record<string, string> }>({
+      script: [[{ echo: true }]],
+      env: { OPENAI_API_KEY: 'sk-verifier-key' },
+    });
+
+    expect(output.e2eEnv.APP_URL).toMatch(/^http:\/\/(localhost|127\.0\.0\.1):\d+/);
+    expect(output.e2eEnv.APP_PORT).toMatch(/^\d+$/);
+    expect(output.e2eEnv.OPENAI_API_KEY).toBe('sk-verifier-key');
+    expect(output.e2eEnv.E2E_TELEMETRY_DISABLED).toBe('1');
+  });
+
+  test('stops once a usage limit outlasts usageLimitWaitMs', async ({ run }) => {
+    const message = await failure(
+      run({
+        script: [[{ usageLimit: true }], [{ usageLimit: true }], [{ usageLimit: true }], [{ usageLimit: true }]],
+        limits: { usageLimitRetryMs: 100, usageLimitWaitMs: 250 },
+      }),
+    );
+
+    expect(message).toContain('usage limit');
+  });
+
   test('returns the arguments of the submit_result call', async ({ run }) => {
     const { output } = await run<{ ok: boolean }>({
       script: [[{ text: 'Working' }, { submit: { ok: true } }]],
@@ -286,5 +339,48 @@ test.describe('submit_result server', { tags: ['factory'] }, () => {
     } finally {
       child.kill();
     }
+  });
+});
+
+/** An error the way AcpConnection reports a JSON-RPC error answer. */
+const rpc = (message: string, data?: unknown) =>
+  Object.assign(new Error(`session/prompt: ${message}${data ? ` (${JSON.stringify(data)})` : ''}`), { data });
+
+test.describe('usage limits', { tags: ['factory'] }, () => {
+  test('recognizes the usage-limit errors of Codex and Claude Code, and nothing else', () => {
+    expect(
+      usageLimitReason(
+        rpc('Internal error', {
+          message: 'You’ve hit your usage limit. Try again at 8:12 PM.',
+          codexErrorInfo: 'usageLimitExceeded',
+        }),
+      ),
+    ).toContain('Try again at 8:12 PM');
+    expect(usageLimitReason(rpc('Internal error', 'Claude AI usage limit reached|1767225600'))).toBeTruthy();
+    expect(usageLimitReason(rpc('Internal error', "You've hit your limit · resets 3pm (UTC)"))).toBeTruthy();
+    expect(usageLimitReason(rpc('Internal error', { message: 'stream disconnected' }))).toBeUndefined();
+    expect(usageLimitReason(new Error('implementer timed out after 3600000ms'))).toBeUndefined();
+  });
+});
+
+test.describe('secrets in sign-in files', { tags: ['factory'] }, () => {
+  test('finds the tokens in a sign-in file, so transcripts can hide them', () => {
+    const auth = JSON.stringify({
+      auth_mode: 'chatgpt',
+      OPENAI_API_KEY: null,
+      tokens: {
+        id_token: 'eyJ.id.token-value',
+        access_token: 'eyJ.access.token',
+        refresh_token: 'rt_refresh_value',
+        account_id: 'acc-1',
+      },
+      last_refresh: '2026-12-12T10:00:00Z',
+    });
+
+    expect(fileSecrets(auth).toSorted()).toEqual(['eyJ.access.token', 'eyJ.id.token-value', 'rt_refresh_value']);
+    expect(fileSecrets('{"provider": {"openai": {"options": {"apiKey": "sk-config-key-123"}}}}')).toEqual([
+      'sk-config-key-123',
+    ]);
+    expect(fileSecrets('not json')).toEqual([]);
   });
 });

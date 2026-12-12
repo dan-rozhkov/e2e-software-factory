@@ -3,6 +3,8 @@
 FROM mcr.microsoft.com/playwright:v1.65.1-noble
 
 ENV DEBIAN_FRONTEND=noninteractive
+# e2e sends anonymous usage telemetry by default; the factory sends nothing it was not asked to.
+ENV E2E_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ripgrep ffmpeg jq curl unzip xz-utils ca-certificates \
   && rm -rf /var/lib/apt/lists/*

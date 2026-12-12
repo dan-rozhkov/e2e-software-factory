@@ -10,8 +10,10 @@
  * - `{ "echo": true }`: submits what it received: system prompt, prompt text, prompt count, model, effort
  * - `{ "sleep": ms }`: waits, unless the prompt is cancelled first
  * - `{ "call": {...} }`: a completed tool call with this raw input and no adapter metadata
+ * - `{ "usageLimit": true }`: fails the prompt with the error codex-acp sends when the subscription's usage limit is hit
  *
  * FAKE_ACP_HANG=initialize makes the agent never answer `initialize`.
+ * FAKE_ACP_NO_SYSTEM_PROMPT=1 does not offer a system prompt in `session/new`, the way Codex does not.
  * FAKE_ACP_EFFORT_AFTER_MODEL=1 offers the effort option (as `reasoning_effort`) only in the
  * answer to choosing a model, the way codex-acp does.
  */
@@ -25,12 +27,15 @@ type Action = {
   echo?: boolean;
   sleep?: number;
   call?: unknown;
+  usageLimit?: boolean;
 };
 
 const script = JSON.parse(process.env.FAKE_ACP_SCRIPT ?? '[]') as Action[][];
 let prompts = 0;
 let nextId = 1000;
 let system: string | null = null;
+/** The variables the client declared for the e2e MCP server. */
+let e2eEnv: Record<string, string> = {};
 let model = 'default';
 let effort = 'default';
 let mode = 'agent';
@@ -69,6 +74,15 @@ function ask(method: string, params: unknown): Promise<unknown> {
 
 async function play(actions: Action[], text: string): Promise<string> {
   for (const action of actions) {
+    if (action.usageLimit) {
+      throw Object.assign(new Error('Internal error'), {
+        code: -32603,
+        data: {
+          message: 'You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage or try again at 8:12 PM.',
+          codexErrorInfo: 'usageLimitExceeded',
+        },
+      });
+    }
     if (action.text !== undefined)
       update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: action.text } });
     if (action.submit !== undefined) submit(action.submit, claudeMeta);
@@ -87,7 +101,7 @@ async function play(actions: Action[], text: string): Promise<string> {
       });
       update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' });
     }
-    if (action.echo) submit({ system, prompt: text, prompts, model, effort, mode }, claudeMeta);
+    if (action.echo) submit({ system, prompt: text, prompts, model, effort, mode, e2eEnv }, claudeMeta);
     if (action.edit !== undefined) {
       const toolCallId = `edit-${nextId++}`;
       const toolCall = { toolCallId, title: `Edit ${action.edit}`, kind: 'edit', status: 'pending' };
@@ -127,13 +141,18 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
         protocolVersion: 1,
         agentCapabilities: {
           mcpCapabilities: { http: false },
-          sessionCapabilities: { systemPrompt: { mode: { append: {} } } },
+          sessionCapabilities:
+            process.env.FAKE_ACP_NO_SYSTEM_PROMPT === '1' ? {} : { systemPrompt: { mode: { append: {} } } },
         },
         agentInfo: { name: 'fake-agent', version: '1' },
       };
     case 'session/new': {
       const prompt = params.systemPrompt as { content?: { text: string }[] } | undefined;
       system = prompt?.content?.map((block) => block.text).join('\n') ?? null;
+      const servers = (params.mcpServers ?? []) as { name: string; env?: { name: string; value: string }[] }[];
+      e2eEnv = Object.fromEntries(
+        (servers.find((server) => server.name === 'e2e')?.env ?? []).map((v) => [v.name, v.value]),
+      );
       return {
         sessionId: 'fake-session',
         configOptions: configOptions(process.env.FAKE_ACP_EFFORT_AFTER_MODEL !== '1'),
@@ -172,8 +191,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     const id = message.id;
     handle(message.method, message.params ?? {}).then(
       (result) => send({ jsonrpc: '2.0', id, result }),
-      (error: Error & { code?: number }) =>
-        send({ jsonrpc: '2.0', id, error: { code: error.code ?? -32603, message: error.message } }),
+      (error: Error & { code?: number; data?: unknown }) =>
+        send({ jsonrpc: '2.0', id, error: { code: error.code ?? -32603, message: error.message, data: error.data } }),
     );
   } else if (message.id !== undefined) {
     waiting.get(message.id)?.(message.result);

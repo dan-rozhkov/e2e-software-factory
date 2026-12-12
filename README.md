@@ -101,6 +101,8 @@ Each pull request carries the implementer's screenshots and recordings, and the 
    OTEL_EXPORTER_OTLP_HEADERS="Authorization=Basic $(printf '%s' "$LANGFUSE_PUBLIC_KEY:$LANGFUSE_SECRET_KEY" | base64)"
    ```
 
+Where the factory could run next, and the git hosts, task trackers, sandboxes, and agents it could serve: [roadmap.md](roadmap.md).
+
 ## Getting started
 
 Requires Node.js 24.8+ and pnpm. The factory also needs Docker.
