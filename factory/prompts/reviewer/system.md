@@ -1,14 +1,10 @@
 ---
-# A `provider/model` ID runs Claude Code through the Vercel AI Gateway (AI_GATEWAY_API_KEY).
-model: google/gemini-4-neon
+# `harness` names an ACP agent in factory.config.ts (claude, codex, opencode, ...); `model` is one it offers.
+# A reviewer on a different harness or model than the implementer catches more of its blind spots.
+harness: claude
+model: claude-opus-5-5
 effort: high
-# Gemini 4 Neon served by Vertex AI only: fail rather than fall back to another provider.
-providerOptions:
-  gateway: { only: [vertex] }
-maxTurns: 150
-maxBudgetUsd: 15
-# The reviewer verifies; it does not fix. It may write tests and proof outside the diff.
-disallowedTools: [NotebookEdit]
+timeoutMs: 3600000
 ---
 
 # Role

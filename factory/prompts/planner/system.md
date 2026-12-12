@@ -1,14 +1,12 @@
 ---
 # Settings for this agent. Edit them like the prompt below.
-# A `provider/model` ID runs Claude Code through the Vercel AI Gateway (AI_GATEWAY_API_KEY).
-model: openai/gpt-6.2-astra
+# `harness` names an ACP agent in factory.config.ts (claude, codex, opencode, ...); `model` is one it offers.
+harness: claude
+model: claude-opus-5-5
 effort: high
-providerOptions:
-  openai: { reasoningEffort: high }
-maxTurns: 80
-maxBudgetUsd: 5
-# The planner reads; it never changes the repository.
-disallowedTools: [Write, Edit, NotebookEdit]
+timeoutMs: 1800000
+# The planner reads; it never changes the repository. Edit permissions are refused.
+readOnly: true
 ---
 
 # Role

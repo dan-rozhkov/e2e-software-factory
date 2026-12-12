@@ -10,15 +10,23 @@ export type FactoryConfig = {
   /** The label that hands an issue to the factory. */
   label: string;
   sandbox: {
-    /** E2B template name built by `pnpm factory template`. */
-    template: string;
-    /** Sandbox lifetime in ms. E2B caps it by plan (1 hour on Hobby, 24 hours on Pro). */
-    timeoutMs: number;
-    /** Where the repository is cloned inside the sandbox. */
+    /** `docker` runs each agent in its own container; `local` uses a temporary directory on this machine, without isolation. */
+    driver: 'docker' | 'local';
+    /** Docker image built by `pnpm factory template`. */
+    image: string;
+    /** CPU and memory limits for each container (docker only). */
+    cpus?: number;
+    memory?: string;
+    /** Where the repository is cloned: absolute, or relative to the sandbox user's home. `local` clones into its temporary directory. */
     repoDir: string;
     /** Commands that prepare a fresh clone, run in order. */
     setup: string[];
   };
+  /**
+   * Agent runtimes that speak the Agent Client Protocol on stdio. Each role picks one with
+   * `harness:` in the frontmatter of `factory/prompts/<role>/system.md`.
+   */
+  harnesses: Record<string, Harness>;
   /** Deterministic quality gates. Every command must exit 0 before a PR is opened or merged. */
   checks: Record<string, string>;
   e2e: {
@@ -26,9 +34,7 @@ export type FactoryConfig = {
     command: string;
     /** Runs `e2e explore`; the reviewer adds `--changed-since origin/<baseBranch>`. */
     exploreCommand: string;
-    /** `e2b` leases Chromium sandboxes through e2bBrowsers(); `local` uses the Chromium in the workspace. */
-    browsers: 'e2b' | 'local';
-    /** Port the app's dev server listens on inside the workspace sandbox. */
+    /** Port the app's dev server listens on inside the sandbox. */
     appPort: number;
   };
   limits: {
@@ -55,6 +61,25 @@ export type FactoryConfig = {
     blocked: string;
     needsInfo: string;
   };
+};
+
+/** How to start one ACP agent and what it may receive from the host. */
+export type Harness = {
+  /** The command that speaks ACP on stdio, run inside the sandbox. */
+  command: string[];
+  /** Shell command that installs it in the Docker image (`pnpm factory template`). */
+  install?: string;
+  /**
+   * Host environment variables the agent gets, such as its API key or subscription token.
+   * `PREFIX_*` forwards every variable with that prefix. Unset names are skipped. GitHub tokens
+   * are never forwarded, even when listed.
+   */
+  env?: string[];
+  /**
+   * Host files copied into the sandbox before the agent starts, such as a saved subscription
+   * login. `~` is the host home in `from` and the sandbox user's home in `to`.
+   */
+  files?: { from: string; to: string; optional?: boolean }[];
 };
 
 export function defineFactoryConfig(config: FactoryConfig): FactoryConfig {
