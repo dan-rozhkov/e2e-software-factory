@@ -23,10 +23,17 @@ export interface Sandbox {
   /** The home directory of the user commands run as. */
   readonly home: string;
   /**
+   * Where relative paths and the repository go: the sandbox's own directory. Defaults to `home`,
+   * right for a container; a local sandbox sets it, since its home is yours.
+   */
+  readonly workdir?: string;
+  /**
    * Directory holding the factory's own sandbox tools (result-mcp.ts). It comes from the image or
    * the factory checkout, never from the repository under work, so a pull request cannot change it.
    */
   readonly toolsDir: string;
+  /** The port the app's dev server takes in this sandbox; `e2e.appPort` when the driver does not pick one. */
+  readonly appPort?: number;
   /** Runs a shell command and returns its output; a non-zero exit is not an error. */
   exec(command: string, options?: ExecOptions): Promise<ExecResult>;
   /** Starts a long-running process (an ACP agent) with piped stdio. */

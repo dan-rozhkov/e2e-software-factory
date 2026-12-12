@@ -145,10 +145,13 @@ export class Factory {
     for (const label of [labels.blocked, labels.needsInfo]) await this.github.removeLabel(this.issue.number, label);
     await this.status.update('Starting');
 
-    this.workspace = await this.openWorkspace('workspace', this.config.baseBranch);
+    // The implementer's sandbox gets ready while the planner works in a sandbox of its own.
+    const opening = this.openWorkspace('workspace', this.config.baseBranch);
+    opening.catch(() => undefined);
+    await this.planStage();
+    this.workspace = await opening;
     await this.workspace.execOrThrow(`git checkout -B ${shellQuote(this.branch)}`);
 
-    await this.planStage();
     await this.implementStage();
 
     // Review until approved, then merge. If the merger has to push (for example to bring the
@@ -215,15 +218,32 @@ export class Factory {
       .filter((comment) => !comment.body.includes(STATUS_MARKER))
       .map((comment) => `**${comment.user?.login ?? 'someone'}** wrote:\n${comment.body}`)
       .join('\n\n---\n\n');
-    const { output, sessionId, session } = await this.agent<Plan>(stage, 'planner', 'task', planSchema, {
-      issue: { ...this.issue, body: this.issue.body ?? '(no description)' },
-      discussion: discussion || '(no comments)',
-      baseBranch: this.config.baseBranch,
-    });
-    session.close();
+    // The planner is read-only, but a shell command can still write, commit, or change git hooks
+    // and installed tools. It works in a sandbox of its own, removed once it has answered.
+    const workspace = await this.openWorkspace('plan', this.config.baseBranch);
+    let result: Awaited<ReturnType<typeof this.agent<Plan>>>;
+    try {
+      result = await this.agent<Plan>(
+        stage,
+        'planner',
+        'task',
+        planSchema,
+        {
+          issue: { ...this.issue, body: this.issue.body ?? '(no description)' },
+          discussion: discussion || '(no comments)',
+          baseBranch: this.config.baseBranch,
+        },
+        undefined,
+        workspace,
+      );
+      result.session.close();
+    } finally {
+      this.workspaces.splice(this.workspaces.indexOf(workspace), 1);
+      await workspace.kill();
+    }
+    const { output, sessionId } = result;
     this.plan = output;
     stage.end('passed', { output, sessionId, summary: output.summary });
-    await this.discardPlannerEdits();
 
     if (!output.actionable) {
       await this.github.comment(this.issue.number, `**The factory needs more information.**\n\n${output.question}`);
@@ -231,18 +251,6 @@ export class Factory {
     }
     await this.github.comment(this.issue.number, renderPlan(output));
     this.trace.event('Posted the plan on the issue');
-  }
-
-  /**
-   * The planner is read-only: its harness refuses edit permissions, but a shell command can still
-   * write. Whatever it left in the working tree is thrown away before the implementer starts.
-   */
-  private async discardPlannerEdits(): Promise<void> {
-    const workspace = this.workspace!;
-    const dirty = (await workspace.exec('git status --porcelain')).stdout.trim();
-    if (!dirty) return;
-    this.trace.event(`Discarded changes the read-only planner left behind:\n${dirty}`);
-    await workspace.execOrThrow('git checkout -- . && git clean -fd');
   }
 
   private async implementStage(): Promise<void> {
@@ -360,7 +368,7 @@ export class Factory {
       await workspace.execOrThrow(`git commit -q -m ${shellQuote(message)}`);
     }
     try {
-      await workspace.gitRemote(`push --force origin HEAD:refs/heads/${shellQuote(this.branch)}`);
+      await workspace.push(this.branch, { force: true });
     } catch (error) {
       const refusal = workflowPushRefusal((error as Error).message, this.issue.number, this.config.baseBranch);
       if (refusal) throw new StopRun(refusal, this.config.labels.blocked);
@@ -405,7 +413,7 @@ export class Factory {
       const stage = this.trace.stage('review');
       await this.status.update(`Reviewing (round ${round})`);
       try {
-        await reviewWorkspace.gitRemote(`fetch origin ${shellQuote(this.config.baseBranch)}`);
+        await reviewWorkspace.fetch(this.config.baseBranch);
         const { output, sessionId, session } = await this.agent<Review>(
           stage,
           'reviewer',
@@ -507,7 +515,7 @@ export class Factory {
     await this.status.update('Merging');
     let session: AgentSession | undefined;
     try {
-      await mergeWorkspace.gitRemote(`fetch origin ${shellQuote(this.config.baseBranch)}`);
+      await mergeWorkspace.fetch(this.config.baseBranch);
       const state: MergeState = {};
       let template = 'task';
       let vars: Record<string, unknown> = {
@@ -535,12 +543,12 @@ export class Factory {
           throw new StopRun(`The merger did not merge: ${decision.reason}`, this.config.labels.blocked);
         }
         if (decision.action === 'pushed') {
-          await mergeWorkspace.gitRemote(`push origin HEAD:refs/heads/${shellQuote(this.branch)}`);
+          await mergeWorkspace.push(this.branch);
           state.pushedSha = (await mergeWorkspace.execOrThrow('git rev-parse HEAD')).trim();
           stage.end('passed', { output: decision, sessionId: session.id, summary: decision.reason });
           this.trace.event(`The merger pushed ${state.pushedSha.slice(0, 7)}; reviewing again`);
           // Keep the implementer's sandbox on the same commit for later fixes.
-          await this.workspace!.gitRemote(`fetch origin ${shellQuote(this.branch)}`);
+          await this.workspace!.fetch(this.branch);
           await this.workspace!.execOrThrow(`git reset --hard origin/${shellQuote(this.branch)}`);
           return false;
         }

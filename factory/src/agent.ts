@@ -438,7 +438,7 @@ export async function runAgent<T>(options: {
       schema,
       env: {
         APP_URL: workspace.appUrl,
-        APP_PORT: String(config.e2e.appPort),
+        APP_PORT: String(workspace.appPort),
         IS_SANDBOX: '1',
         DISABLE_AUTOUPDATER: '1',
         ...(agent.harness === 'claude'

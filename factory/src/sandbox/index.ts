@@ -19,6 +19,6 @@ export async function createSandbox(config: FactoryConfig, labels: Record<string
 
 /** Where the repository is cloned in a sandbox: `repoDir` from the config, relative to the sandbox's home or root. */
 export function repoDirOf(sandbox: Sandbox, config: FactoryConfig): string {
-  if (sandbox instanceof LocalSandbox) return `${sandbox.root}/repo`;
+  if (sandbox.workdir) return `${sandbox.workdir}/repo`;
   return config.sandbox.repoDir.startsWith('/') ? config.sandbox.repoDir : `${sandbox.home}/${config.sandbox.repoDir}`;
 }

@@ -4,8 +4,13 @@ import { resolve } from 'node:path';
 import { ROOT, type FactoryConfig, type Harness } from './config.ts';
 import type { AgentPrompt } from './prompts.ts';
 
-/** Credentials the factory keeps on the host. No harness config can forward them to an agent. */
-export const NEVER_FORWARD = new Set(['GITHUB_TOKEN', 'FACTORY_GITHUB_TOKEN', 'GH_TOKEN']);
+/**
+ * Credentials the factory keeps on the host: GitHub tokens and GitHub Actions' own. No harness
+ * config can forward them to an agent.
+ */
+export function neverForward(name: string): boolean {
+  return /^(GITHUB|GH|FACTORY_GITHUB)_|GITHUB_TOKEN$|^ACTIONS_/.test(name);
+}
 
 /** The harness a role names in its frontmatter. */
 export function resolveHarness(config: FactoryConfig, agent: Pick<AgentPrompt, 'harness' | 'name'>): Harness {
@@ -17,9 +22,20 @@ export function resolveHarness(config: FactoryConfig, agent: Pick<AgentPrompt, '
   return harness;
 }
 
-/** True when `name` matches an entry of a harness's `env`: an exact name, or `PREFIX_*`. */
+/**
+ * True when `name` matches an entry of a harness's `env`: an exact name, or `PREFIX_*`. Any other
+ * wildcard, a bare `*` included, is refused: it would forward every credential on the host.
+ */
 function matches(patterns: string[], name: string): boolean {
   return patterns.some((pattern) => (pattern.endsWith('*') ? name.startsWith(pattern.slice(0, -1)) : pattern === name));
+}
+
+function checkPatterns(patterns: string[]): void {
+  for (const pattern of patterns) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*\*?$/.test(pattern)) {
+      throw new Error(`Harness env pattern "${pattern}" is not a variable name or PREFIX_*`);
+    }
+  }
 }
 
 /** The host variables a harness forwards to its agent: listed or matched, set, and never a GitHub token. */
@@ -28,9 +44,10 @@ export function harnessEnv(
   source: Record<string, string | undefined> = process.env,
 ): Record<string, string> {
   const patterns = harness.env ?? [];
+  checkPatterns(patterns);
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(source)) {
-    if (value === undefined || value === '' || NEVER_FORWARD.has(name)) continue;
+    if (value === undefined || value === '' || neverForward(name)) continue;
     if (matches(patterns, name)) env[name] = value;
   }
   return env;

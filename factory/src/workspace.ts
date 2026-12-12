@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FactoryConfig } from './config.ts';
 import { createSandbox, repoDirOf, type ExecResult, type Sandbox, type SandboxProcess } from './sandbox/index.ts';
+import { run } from './sandbox/process.ts';
 
 export type { ExecResult } from './sandbox/index.ts';
 
@@ -14,21 +16,55 @@ export function tail(text: string, lines = 80): string {
   return text.trimEnd().split('\n').slice(-lines).join('\n');
 }
 
-/** One sandbox holding a clone of the repository. */
+/** Runs git on the host, where the GitHub token lives. */
+export type HostGit = (args: string[]) => Promise<ExecResult>;
+
+/** Runs host git with the token in its environment, as an http header for GitHub only. */
+function hostGitWithToken(githubToken: string): HostGit {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  if (githubToken) {
+    const basic = Buffer.from(`x-access-token:${githubToken}`).toString('base64');
+    Object.assign(env, {
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
+      GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
+    });
+  }
+  return (args) => run('git', args, { env, timeoutMs: 10 * 60 * 1000 });
+}
+
+/**
+ * One sandbox holding a clone of the repository. Git that talks to GitHub runs on the host, in a
+ * mirror of the repository: the sandbox gets and gives commits as bundles and never sees the
+ * token, and no hook or profile in the sandbox runs next to it.
+ */
 export class Workspace {
   readonly sandbox: Sandbox;
   readonly repoDir: string;
+  readonly appPort: number;
   readonly appUrl: string;
   private readonly githubToken: string;
   private readonly repo: string;
+  private readonly remoteUrl: string;
+  private readonly hostGit: HostGit;
+  private mirror: string | undefined;
 
-  constructor(sandbox: Sandbox, config: FactoryConfig, repo: string, githubToken: string) {
+  constructor(
+    sandbox: Sandbox,
+    config: FactoryConfig,
+    repo: string,
+    githubToken: string,
+    options: { remoteUrl?: string; hostGit?: HostGit } = {},
+  ) {
     this.sandbox = sandbox;
     this.repoDir = repoDirOf(sandbox, config);
     this.repo = repo;
     this.githubToken = githubToken;
+    this.remoteUrl = options.remoteUrl ?? `https://github.com/${repo}.git`;
+    this.hostGit = options.hostGit ?? hostGitWithToken(githubToken);
     // The e2e browser runs next to the app, in the same sandbox.
-    this.appUrl = `http://127.0.0.1:${config.e2e.appPort}`;
+    this.appPort = sandbox.appPort ?? config.e2e.appPort;
+    this.appUrl = `http://127.0.0.1:${this.appPort}`;
   }
 
   static async create(options: {
@@ -66,30 +102,86 @@ export class Workspace {
     return result.stdout;
   }
 
-  private get gitAuth(): string {
-    const basic = Buffer.from(`x-access-token:${this.githubToken}`).toString('base64');
-    return `-c http.https://github.com/.extraheader=${shellQuote(`AUTHORIZATION: basic ${basic}`)}`;
-  }
-
   private redact(text: string): string {
     if (!this.githubToken) return text;
     const basic = Buffer.from(`x-access-token:${this.githubToken}`).toString('base64');
     return text.replaceAll(basic, '***').replaceAll(this.githubToken, '***');
   }
 
-  /**
-   * Runs a git command that talks to GitHub. The token goes into this one command only,
-   * so the agents, which share the sandbox, never see it in their environment or git config.
-   */
-  async gitRemote(args: string): Promise<string> {
-    return this.execOrThrow(`git ${this.gitAuth} ${args}`);
+  /** Runs host git; `shown` is how the command reads in an error. */
+  private async git(args: string[], shown: string): Promise<void> {
+    const result = await this.hostGit(args);
+    if (result.exitCode !== 0) {
+      throw new Error(
+        `\`${shown}\` exited with ${result.exitCode}\n${this.redact(tail(result.stderr || result.stdout))}`,
+      );
+    }
   }
 
+  /** The host mirror of the repository, made on first use. */
+  private async mirrorDir(): Promise<string> {
+    if (!this.mirror) {
+      this.mirror = mkdtempSync(join(tmpdir(), 'factory-git-'));
+      await this.git(['init', '-q', '--bare', this.mirror], 'git init --bare');
+    }
+    return this.mirror;
+  }
+
+  /** Fetches branches from GitHub into the host mirror. */
+  private async fetchIntoMirror(refspec: string, shown: string): Promise<string> {
+    const mirror = await this.mirrorDir();
+    await this.git(['-C', mirror, 'fetch', '-q', '--prune', this.remoteUrl, refspec], shown);
+    return mirror;
+  }
+
+  /** Sends refs of the host mirror into the sandbox as a bundle, at a path next to the repository. */
+  private async sendBundle(mirror: string, refs: string[]): Promise<string> {
+    const local = join(mirror, 'out.bundle');
+    await this.git(['-C', mirror, 'bundle', 'create', '-q', local, ...refs], 'git bundle create');
+    const remote = `${this.repoDir}.in.bundle`;
+    await this.sandbox.writeFile(remote, new Uint8Array(readFileSync(local)));
+    rmSync(local, { force: true });
+    return remote;
+  }
+
+  /** Clones `branch` (with every other branch as `origin/*`) into the sandbox; origin points at GitHub, without a token. */
   async clone(branch: string): Promise<void> {
+    const mirror = await this.fetchIntoMirror('+refs/heads/*:refs/heads/*', `git clone ${this.repo}`);
+    const bundle = await this.sendBundle(mirror, ['--all']);
     const parent = this.repoDir.slice(0, this.repoDir.lastIndexOf('/')) || '/';
     await this.execOrThrow(
-      `git ${this.gitAuth} clone --branch ${shellQuote(branch)} https://github.com/${this.repo}.git ${shellQuote(this.repoDir)}`,
+      [
+        `git clone -q --branch ${shellQuote(branch)} ${shellQuote(bundle)} ${shellQuote(this.repoDir)}`,
+        `git -C ${shellQuote(this.repoDir)} remote set-url origin ${shellQuote(`https://github.com/${this.repo}.git`)}`,
+        `rm -f ${shellQuote(bundle)}`,
+      ].join(' && '),
       { cwd: parent },
+    );
+  }
+
+  /** Updates `origin/<branch>` in the sandbox from GitHub. */
+  async fetch(branch: string): Promise<void> {
+    const ref = `refs/heads/${branch}`;
+    const mirror = await this.fetchIntoMirror(`+${ref}:${ref}`, `git fetch origin ${branch}`);
+    const bundle = await this.sendBundle(mirror, [ref]);
+    await this.execOrThrow(
+      `git fetch -q ${shellQuote(bundle)} ${shellQuote(`+${ref}:refs/remotes/origin/${branch}`)} && rm -f ${shellQuote(bundle)}`,
+    );
+  }
+
+  /** Pushes the sandbox's HEAD to `branch` on GitHub. */
+  async push(branch: string, options: { force?: boolean } = {}): Promise<void> {
+    const bundle = `${this.repoDir}.out.bundle`;
+    await this.execOrThrow(`git bundle create -q ${shellQuote(bundle)} HEAD`);
+    const mirror = await this.mirrorDir();
+    const local = join(mirror, 'in.bundle');
+    writeFileSync(local, await this.sandbox.readFile(bundle));
+    await this.git(['-C', mirror, 'fetch', '-q', local, '+HEAD:refs/factory/push'], 'git bundle unbundle');
+    rmSync(local, { force: true });
+    const force = options.force ? ['--force'] : [];
+    await this.git(
+      ['-C', mirror, 'push', '-q', ...force, this.remoteUrl, `refs/factory/push:refs/heads/${branch}`],
+      `git push ${force.join(' ')}${force.length ? ' ' : ''}origin HEAD:refs/heads/${branch}`,
     );
   }
 
@@ -128,6 +220,7 @@ export class Workspace {
   }
 
   async kill(): Promise<void> {
+    if (this.mirror) rmSync(this.mirror, { recursive: true, force: true });
     await this.sandbox.kill();
   }
 }

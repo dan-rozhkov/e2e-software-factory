@@ -28,14 +28,31 @@ test.describe('harness env', { tags: ['factory'] }, () => {
     expect(env).toEqual({ OPENCODE_MODEL: 'x', OPENCODE_CONFIG: 'y' });
   });
 
-  test('never forwards GitHub tokens, even when listed or matched by a pattern', () => {
-    const listed = harnessEnv({ env: ['GITHUB_TOKEN', 'FACTORY_GITHUB_TOKEN', 'GH_TOKEN'] }, source);
-    const matched = harnessEnv({ env: ['G*', 'FACTORY_*', '*'] }, source);
+  test('never forwards GitHub or Actions tokens, even when listed or matched by a pattern', () => {
+    const tokens = {
+      ...source,
+      GITHUB_PAT: 'pat',
+      GH_ENTERPRISE_TOKEN: 'ghe',
+      MY_GITHUB_TOKEN: 'mine',
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'oidc',
+    };
+    const listed = harnessEnv({ env: Object.keys(tokens).filter((name) => /GITHUB|GH_|ACTIONS/.test(name)) }, tokens);
+    const matched = harnessEnv({ env: ['G*', 'FACTORY_*', 'MY_*', 'ACTIONS_*'] }, tokens);
 
     expect(listed).toEqual({});
-    expect(Object.keys(matched)).not.toContain('GITHUB_TOKEN');
-    expect(Object.keys(matched)).not.toContain('GH_TOKEN');
-    expect(Object.keys(matched)).not.toContain('FACTORY_GITHUB_TOKEN');
+    expect(matched).toEqual({});
+  });
+
+  test('refuses a pattern that is not a name or PREFIX_*, such as a bare *', () => {
+    for (const pattern of ['*', '*_TOKEN', 'A*B']) {
+      let message = '';
+      try {
+        harnessEnv({ env: [pattern] }, source);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toContain(`"${pattern}"`);
+    }
   });
 });
 

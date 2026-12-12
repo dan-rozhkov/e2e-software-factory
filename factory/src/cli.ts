@@ -216,17 +216,21 @@ async function smoke(): Promise<void> {
       cwd: ROOT,
       env: { ...process.env, COPYFILE_DISABLE: '1' },
     });
-    await workspace.sandbox.writeFile('/tmp/repo.tgz', new Uint8Array(readFileSync(archive)));
-    await workspace.execOrThrow(`mkdir -p ${workspace.repoDir} && tar xzf /tmp/repo.tgz -C ${workspace.repoDir}`, {
-      cwd: '/',
-    });
+    const copy = `${workspace.repoDir}.tgz`;
+    await workspace.sandbox.writeFile(copy, new Uint8Array(readFileSync(archive)));
+    await workspace.execOrThrow(
+      `mkdir -p ${workspace.repoDir} && tar xzf ${copy} -C ${workspace.repoDir} && rm -f ${copy}`,
+      {
+        cwd: '/',
+      },
+    );
     for (const setup of config.sandbox.setup) await workspace.execOrThrow(setup);
     const verifier = verifierSettings();
     for (const file of harnessFiles({ files: verifierFiles(verifier) }))
       await workspace.writeFile(file.to, file.content);
     const result = await workspace.exec(`${config.e2e.command} --no-cache`, {
       timeoutMs: 20 * 60 * 1000,
-      envs: { APP_URL: workspace.appUrl, APP_PORT: String(config.e2e.appPort), ...verifierEnv(verifier) },
+      envs: { APP_URL: workspace.appUrl, APP_PORT: String(workspace.appPort), ...verifierEnv(verifier) },
     });
     console.log(result.stdout, result.stderr);
     process.exitCode = result.exitCode;

@@ -280,13 +280,13 @@ const publishImplementation: Implementation = {
  */
 async function publish(push: { exitCode: number; stderr: string }) {
   const commands: string[] = [];
+  const hostGit: string[][] = [];
   const sandbox: Sandbox = {
     id: 'sandbox-publish',
     home: '/home/pwuser',
     toolsDir: '/opt/factory',
     async exec(command: string) {
       commands.push(command);
-      if (command.includes(' push ')) return { ...push, stdout: '' };
       if (command === 'git diff --cached --quiet') return { exitCode: 1, stdout: '', stderr: '' };
       if (command === 'git rev-parse HEAD') return { exitCode: 0, stdout: 'abc1234def\n', stderr: '' };
       return { exitCode: 0, stdout: '', stderr: '' };
@@ -307,7 +307,13 @@ async function publish(push: { exitCode: number; stderr: string }) {
     async kill() {},
   };
   // The real Workspace runs the push, so its redaction of the token applies as in production.
-  const workspace = new Workspace(sandbox, factoryConfig, 'e2e-inc/e2e-software-factory', githubToken);
+  const workspace = new Workspace(sandbox, factoryConfig, 'e2e-inc/e2e-software-factory', githubToken, {
+    // The host runs the push; GitHub's answer comes back on its stderr.
+    hostGit: async (args) => {
+      hostGit.push(args);
+      return args.includes('push') ? { ...push, stdout: '' } : { exitCode: 0, stdout: '', stderr: '' };
+    },
+  });
 
   const calls: { method: string; args: unknown[] }[] = [];
   const comments: string[] = [];
@@ -358,6 +364,7 @@ async function publish(push: { exitCode: number; stderr: string }) {
     saved,
     publishStage,
     commands,
+    hostGit,
     calls,
     pullCalls: calls.filter((call) => /PullRequest/.test(call.method)).map((call) => call.method),
     labelsAdded: calls.filter((call) => call.method === 'addLabels').flatMap((call) => call.args[1] as string[]),
@@ -407,15 +414,16 @@ test.describe('publish', { tags: ['factory'] }, () => {
   });
 
   test('a permitted workflow change is pushed intact and opens the pull request for review', async () => {
-    const { commands, calls, publishStage, trace, labelsAdded } = await publish(ok);
-    const pushes = commands.filter((command) => command.includes(' push '));
+    const { commands, hostGit, calls, publishStage, trace, labelsAdded } = await publish(ok);
+    const pushes = hostGit.filter((args) => args.includes('push'));
     const created = calls.find((call) => call.method === 'createPullRequest')?.args[0] as {
       head: string;
       base: string;
     };
 
     expect(pushes).toHaveLength(1);
-    expect(pushes[0]).toContain(`push --force origin HEAD:refs/heads/${branch9}`);
+    expect(pushes[0]).toContain('--force');
+    expect(pushes[0]).toContain(`refs/factory/push:refs/heads/${branch9}`);
     expect(commands.filter((command) => command.includes('.github/workflows'))).toEqual([]);
     expect(commands.filter((command) => /git (rm|reset|restore|checkout)/.test(command))).toEqual([]);
     expect(created).toMatchObject({ head: branch9, base: 'main' });
@@ -432,7 +440,7 @@ test.describe('publish', { tags: ['factory'] }, () => {
       'git add -A',
       'git diff --cached --quiet',
       expect.stringMatching(/^git commit -q -m /),
-      expect.stringContaining(`push --force origin HEAD:refs/heads/${branch9}`),
+      expect.stringMatching(/^git bundle create /),
       'git rev-parse HEAD',
     ]);
     expect(pullCalls).toEqual(['findOpenPullRequest', 'createPullRequest']);

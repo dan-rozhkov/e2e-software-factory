@@ -24,10 +24,24 @@ export function wrapChild(child: ChildProcessByStdio<Writable, Readable, Readabl
 export function run(
   executable: string,
   args: string[],
-  options: { cwd?: string; env?: NodeJS.ProcessEnv; input?: Uint8Array; timeoutMs?: number } = {},
+  options: {
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    input?: Uint8Array;
+    timeoutMs?: number;
+    /** Starts the program as the leader of a new process group, reported to `onSpawn`. */
+    detached?: boolean;
+    onSpawn?: (pid: number) => void;
+  } = {},
 ): Promise<ExecResult & { bytes: Buffer }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, args, { cwd: options.cwd, env: options.env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(executable, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: options.detached ?? false,
+    });
+    if (child.pid !== undefined) options.onSpawn?.(child.pid);
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     child.stdout.on('data', (chunk: Buffer) => out.push(chunk));

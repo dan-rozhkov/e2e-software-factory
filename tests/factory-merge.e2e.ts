@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import { test, expect } from 'e2e';
 import type { AgentSession } from '../factory/src/agent.ts';
@@ -15,8 +16,15 @@ const issue = { number: 12, title: 'Show the remaining count', body: '', html_ur
 const plan = { title: 'Show the remaining count' } as Plan;
 
 /** A sandbox that answers git commands and logs every command it runs. */
-function fakeWorkspace(answers: Record<string, string> = {}): { workspace: Workspace; commands: string[] } {
+function fakeWorkspace(answers: Record<string, string> = {}): {
+  workspace: Workspace;
+  commands: string[];
+  hostGit: string[][];
+  killed: () => boolean;
+} {
   const commands: string[] = [];
+  const hostGit: string[][] = [];
+  let killed = false;
   const sandbox: Sandbox = {
     id: 'fake',
     home: '/home/fake',
@@ -40,9 +48,19 @@ function fakeWorkspace(answers: Record<string, string> = {}): { workspace: Works
       return new Uint8Array();
     },
     async writeFile() {},
-    async kill() {},
+    async kill() {
+      killed = true;
+    },
   };
-  return { workspace: new Workspace(sandbox, factoryConfig, 'e2e-inc/e2e-software-factory', 'ghs_test'), commands };
+  const workspace = new Workspace(sandbox, factoryConfig, 'e2e-inc/e2e-software-factory', 'ghs_test', {
+    hostGit: async (args) => {
+      hostGit.push(args);
+      // Host git writes the bundle it is asked for.
+      if (args.includes('bundle')) writeFileSync(args[args.indexOf('-q') + 1]!, '');
+      return { exitCode: 0, stdout: '', stderr: '' };
+    },
+  });
+  return { workspace, commands, hostGit, killed: () => killed };
 }
 
 /** A GitHub whose pull request is mergeable at the approved commit; `mergeable` answers in turn, then stays. */
@@ -84,13 +102,15 @@ function fakeMerger(decisions: MergeOutcome[]) {
   const prompts: { task: string; sameSession: boolean }[] = [];
   let closed = 0;
   const session = { id: 's1', close: () => closed++ } as unknown as AgentSession;
-  const runAgent = async (options: { task: string; session?: AgentSession }) => {
+  const workspaces: Workspace[] = [];
+  const runAgent = async (options: { task: string; session?: AgentSession; workspace: Workspace }) => {
     prompts.push({ task: options.task, sameSession: options.session === session });
+    workspaces.push(options.workspace);
     const output = decisions.shift();
     if (!output) throw new Error('no more decisions');
     return { sessionId: 's1', output, session };
   };
-  return { runAgent, prompts, closed: () => closed };
+  return { runAgent, prompts, closed: () => closed, workspaces };
 }
 
 function factoryWith(options: {
@@ -180,13 +200,13 @@ test.describe('merger', { tags: ['factory'] }, () => {
       workspace: implementer.workspace,
     }).mergeStage(approvedSha);
 
-    const pushes = merge.commands.filter((command) => command.includes(' push '));
+    const pushes = merge.hostGit.filter((args) => args.includes('push'));
     expect(merged).toBe(false);
     expect(merges).toEqual([]);
+    expect(merge.commands.filter((command) => / push |ghs_test|extraheader/.test(command))).toEqual([]);
     expect(pushes).toHaveLength(1);
-    expect(pushes[0]).toContain('push origin HEAD:refs/heads/factory/12-show-the-remaining-count');
+    expect(pushes[0]).toContain('refs/factory/push:refs/heads/factory/12-show-the-remaining-count');
     expect(pushes[0]).not.toContain('--force');
-    expect(pushes[0]).not.toContain('ghs_test');
     expect(implementer.commands.some((command) => command.startsWith('git reset --hard origin/'))).toBe(true);
   });
 
@@ -207,9 +227,9 @@ test.describe('merger', { tags: ['factory'] }, () => {
 });
 
 test.describe('planner', { tags: ['factory'] }, () => {
-  test('changes a read-only planner left behind are discarded', async () => {
+  test('runs the read-only planner in a sandbox of its own and removes that sandbox', async () => {
     const { github } = fakeGitHub();
-    Object.assign(github, { listIssueComments: async () => [] });
+    Object.assign(github, { listIssueComments: async () => [], comment: async () => ({ id: 1 }) });
     const planOutput = {
       ...plan,
       actionable: true,
@@ -222,11 +242,20 @@ test.describe('planner', { tags: ['factory'] }, () => {
       risks: [],
       question: '',
     };
-    const merger = fakeMerger([planOutput as never]);
-    const workspace = fakeWorkspace({ 'git status --porcelain': ' M src/main.ts\n' });
+    const planner = fakeMerger([planOutput as never]);
+    const implementer = fakeWorkspace();
+    const sandbox = fakeWorkspace();
 
-    await factoryWith({ github, merger, merge: workspace.workspace, workspace: workspace.workspace }).planStage();
+    await factoryWith({
+      github,
+      merger: planner,
+      merge: sandbox.workspace,
+      workspace: implementer.workspace,
+    }).planStage();
 
-    expect(workspace.commands).toContain('git checkout -- . && git clean -fd');
+    expect(planner.workspaces).toEqual([sandbox.workspace]);
+    expect(sandbox.killed()).toBe(true);
+    expect(implementer.killed()).toBe(false);
+    expect(implementer.commands).toEqual([]);
   });
 });
