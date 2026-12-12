@@ -184,7 +184,7 @@ readOnly: true           # для planner
 
 - `pnpm check` и `pnpm test:e2e` проходят, включая новые тесты на фейковом ACP-агенте.
 - `pnpm factory doctor` и `pnpm factory smoke` проходят на драйвере `docker` на машине пользователя с подпиской Claude (`CLAUDE_CODE_OAUTH_TOKEN`).
-- В репо нет `e2b`, `@e2e-dev/e2b`, `ai-gateway.vercel.sh`, `AI_GATEWAY_API_KEY`, `E2B_API_KEY`.
+- В коде, конфигах, CI, README, AGENTS.md и промптах нет `e2b`, `@e2e-dev/e2b`, `ai-gateway.vercel.sh`, `AI_GATEWAY_API_KEY`, `E2B_API_KEY`. Вендорный скилл `.agents/skills/e2e/` (документация пакета e2e) не трогается.
 - Форк создан на аккаунте пользователя, ветка `vendor-neutral` запушена, PR в `main` форка открыт. Секреты и настройки форка не трогаются, полный прогон фабрики на issue не делается.
 - Codex и OpenCode проверяются тестами с фейковым ACP-агентом и сборкой образа (команды есть в образе). Живой прогон на них не обязателен.
 
