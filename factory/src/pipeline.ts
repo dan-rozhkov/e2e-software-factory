@@ -105,6 +105,11 @@ export class Factory {
   private implementation: Implementation | undefined;
   private implementerSession: AgentSession | undefined;
   private pullNumber: number | undefined;
+  /** While true, the implementer's unfinished work is pushed to the branch: until the pull request opens. */
+  private checkpointing = false;
+  private checkpoints: Promise<void> = Promise.resolve();
+  /** Whether this run continues the work an earlier run left in a checkpoint. */
+  private resumed = false;
   private readonly runAgent: typeof runAgent;
   private readonly createWorkspace: (purpose: string) => Promise<Workspace>;
 
@@ -138,8 +143,26 @@ export class Factory {
       await step();
       this.trace.finish('passed');
     } catch (error) {
+      // Keep what the implementer did, so the next run on the issue continues from it.
+      await this.checkpoint();
+      this.checkpointing = false;
       this.trace.finish('failed');
       await this.fail(error as Error);
+    }
+  }
+
+  /** Pushes the implementer's unfinished work to the branch, one push at a time. Never throws. */
+  checkpoint(): Promise<void> {
+    this.checkpoints = this.checkpoints.then(() => this.pushCheckpoint());
+    return this.checkpoints;
+  }
+
+  private async pushCheckpoint(): Promise<void> {
+    if (!this.checkpointing || !this.workspace) return;
+    try {
+      if (await this.workspace.checkpoint(this.branch)) this.trace.event(`Pushed unfinished work to ${this.branch}`);
+    } catch (error) {
+      this.trace.event(`Could not push unfinished work: ${(error as Error).message}`);
     }
   }
 
@@ -164,6 +187,8 @@ export class Factory {
     await this.planStage();
     this.workspace = await opening;
     await this.workspace.execOrThrow(`git checkout -B ${shellQuote(this.branch)}`);
+    this.resumed = await this.workspace.restoreCheckpoint(this.branch);
+    if (this.resumed) this.trace.event(`Continuing the unfinished work on ${this.branch}`);
 
     await this.implementStage();
 
@@ -269,6 +294,18 @@ export class Factory {
   private async implementStage(): Promise<void> {
     const stage = this.trace.stage('implement');
     await this.status.update('Implementing');
+    this.checkpointing = true;
+    const timer = setInterval(() => void this.checkpoint(), this.config.limits.checkpointMs ?? 5 * 60 * 1000);
+    timer.unref();
+    try {
+      await this.implement(stage);
+    } finally {
+      clearInterval(timer);
+    }
+    await this.publish();
+  }
+
+  private async implement(stage: StageTrace): Promise<void> {
     const { output, sessionId, session } = await this.agent<Implementation>(
       stage,
       'implementer',
@@ -282,6 +319,9 @@ export class Factory {
         evidenceDir: EVIDENCE_DIR,
         checks: renderChecks(this.config),
         e2eCommand: this.config.e2e.command,
+        resume: this.resumed
+          ? 'An earlier run stopped partway through this issue. Its unfinished work is already in the working tree: read `git status` and `git diff` first, keep what is right, and finish the job.'
+          : '',
       },
     );
     this.implementerSession = session;
@@ -289,7 +329,6 @@ export class Factory {
     stage.end('passed', { output, sessionId, summary: output.summary });
     await this.collectE2eArtifacts(this.workspace!, stage);
     await this.gate();
-    await this.publish();
   }
 
   /** Deterministic checks between the implementer and the reviewer. Failures go back to the implementer. */
@@ -383,6 +422,9 @@ export class Factory {
       await workspace.execOrThrow(`git commit -q -m ${shellQuote(message)}`);
     }
     try {
+      // A checkpoint pushed now would replace the pull request's head with unfinished work.
+      this.checkpointing = false;
+      await this.checkpoints;
       await workspace.push(this.branch, { force: true });
     } catch (error) {
       const refusal = workflowPushRefusal((error as Error).message, this.issue.number, this.config.baseBranch);

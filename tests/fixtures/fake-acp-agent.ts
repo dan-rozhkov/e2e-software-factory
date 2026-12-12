@@ -10,6 +10,7 @@
  * - `{ "echo": true }`: submits what it received: system prompt, prompt text, prompt count, model, effort
  * - `{ "sleep": ms }`: waits, unless the prompt is cancelled first
  * - `{ "call": {...} }`: a completed tool call with this raw input and no adapter metadata
+ * - `{ "usageLimit": true }`: fails the prompt with the error codex-acp sends when the subscription's usage limit is hit
  *
  * FAKE_ACP_HANG=initialize makes the agent never answer `initialize`.
  * FAKE_ACP_EFFORT_AFTER_MODEL=1 offers the effort option (as `reasoning_effort`) only in the
@@ -25,6 +26,7 @@ type Action = {
   echo?: boolean;
   sleep?: number;
   call?: unknown;
+  usageLimit?: boolean;
 };
 
 const script = JSON.parse(process.env.FAKE_ACP_SCRIPT ?? '[]') as Action[][];
@@ -69,6 +71,15 @@ function ask(method: string, params: unknown): Promise<unknown> {
 
 async function play(actions: Action[], text: string): Promise<string> {
   for (const action of actions) {
+    if (action.usageLimit) {
+      throw Object.assign(new Error('Internal error'), {
+        code: -32603,
+        data: {
+          message: 'You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage or try again at 8:12 PM.',
+          codexErrorInfo: 'usageLimitExceeded',
+        },
+      });
+    }
     if (action.text !== undefined)
       update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: action.text } });
     if (action.submit !== undefined) submit(action.submit, claudeMeta);
@@ -172,8 +183,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     const id = message.id;
     handle(message.method, message.params ?? {}).then(
       (result) => send({ jsonrpc: '2.0', id, result }),
-      (error: Error & { code?: number }) =>
-        send({ jsonrpc: '2.0', id, error: { code: error.code ?? -32603, message: error.message } }),
+      (error: Error & { code?: number; data?: unknown }) =>
+        send({ jsonrpc: '2.0', id, error: { code: error.code ?? -32603, message: error.message, data: error.data } }),
     );
   } else if (message.id !== undefined) {
     waiting.get(message.id)?.(message.result);

@@ -16,4 +16,6 @@ Implement this issue on branch `{{branch}}` (based on `{{baseBranch}}`).
 {{checks}}
 - At least one screenshot or recording in `{{evidenceDir}}/` shows the change working.
 
+{{resume}}
+
 Do not commit or push. Finish with the structured output.

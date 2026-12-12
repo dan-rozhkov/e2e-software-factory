@@ -26,6 +26,21 @@ export class AgentError extends Error {
 }
 
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000;
+const USAGE_LIMIT_WAIT_MS = 3 * 60 * 60 * 1000;
+const USAGE_LIMIT_RETRY_MS = 10 * 60 * 1000;
+
+/**
+ * The agent's own words when an error says its subscription's usage limit is reached, the way
+ * Codex (`usageLimitExceeded`) and Claude Code (`usage limit reached`, `hit your limit`) report it.
+ */
+export function usageLimitReason(error: unknown): string | undefined {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!/usageLimitExceeded|usage limit|hit your (usage )?limit/i.test(message)) return undefined;
+  const data = (error as { data?: unknown }).data;
+  const said =
+    typeof data === 'object' && data && 'message' in data ? String((data as { message: unknown }).message) : '';
+  return said || message;
+}
 const EDIT_KINDS = new Set(['edit', 'delete', 'move']);
 
 const RESULT_INSTRUCTIONS = `# Finishing
@@ -372,7 +387,12 @@ export class AgentSession {
    * Runs one task and returns the result the agent submitted, checked against `schema`. Without
    * a valid result, it asks once more in the same session, then fails.
    */
-  async run<T>(stage: StageTrace, task: string, schema: Record<string, unknown>): Promise<T> {
+  async run<T>(
+    stage: StageTrace,
+    task: string,
+    schema: Record<string, unknown>,
+    limits: Pick<FactoryConfig['limits'], 'usageLimitWaitMs' | 'usageLimitRetryMs'> = {},
+  ): Promise<T> {
     this.stage = stage;
     stage.hide(this.secrets);
     stage.update({ sessionId: this.id });
@@ -380,7 +400,7 @@ export class AgentSession {
     let request = task;
     for (let attempt = 1; attempt <= 2; attempt++) {
       this.submitted = [];
-      const turn = await this.prompt(request);
+      const turn = await this.promptThroughUsageLimits(request, task, limits);
       if (turn.stopReason === 'refusal') throw new AgentError(`${this.agent.name} refused the task`, this.id);
       const candidates = this.submitted.toReversed();
       // A json block in the message counts only when the agent never called the tool.
@@ -398,6 +418,33 @@ export class AgentSession {
       request = `Your turn ended without a valid result:\n${problems.map((problem) => `- ${problem}`).join('\n')}\n\nCall \`${RESULT_TOOL}\` now with the whole result.`;
     }
     throw new AgentError(`${this.agent.name} returned no valid result: ${problems.join('; ')}`, this.id);
+  }
+
+  /**
+   * Sends a prompt. When the subscription's usage limit stops the turn, waits and asks again in the
+   * same session, so the agent keeps what it did, until the limit lifts or `usageLimitWaitMs` passes.
+   */
+  private async promptThroughUsageLimits(
+    request: string,
+    task: string,
+    limits: Pick<FactoryConfig['limits'], 'usageLimitWaitMs' | 'usageLimitRetryMs'>,
+  ): Promise<{ stopReason: string; text: string }> {
+    const deadline = Date.now() + (limits.usageLimitWaitMs ?? USAGE_LIMIT_WAIT_MS);
+    const retryMs = limits.usageLimitRetryMs ?? USAGE_LIMIT_RETRY_MS;
+    for (;;) {
+      try {
+        return await this.prompt(request);
+      } catch (error) {
+        const reason = usageLimitReason(error);
+        if (!reason || this.connection.closed || Date.now() + retryMs > deadline) throw error;
+        const minutes = Math.round(retryMs / 60_000);
+        const text = `${this.agent.name} hit its usage limit (${reason}); trying again in ${minutes ? `${minutes} min` : `${retryMs} ms`}`;
+        this.stage?.record({ kind: 'notice', text });
+        console.log(`[${this.agent.name}] ${text}`);
+        await new Promise((resolve) => setTimeout(resolve, retryMs));
+        request = `A usage limit stopped your last turn; it has lifted. Continue the task below from where you stopped: the work you already did is still here. Finish as the task says.\n\n${task}`;
+      }
+    }
   }
 
   close(): void {
@@ -484,7 +531,7 @@ export async function runAgent<T>(options: {
     });
   }
   try {
-    const output = await session.run<T>(stage, options.task, schema);
+    const output = await session.run<T>(stage, options.task, schema, config.limits);
     return { sessionId: session.id, output, session };
   } catch (error) {
     // A session this call opened dies with it; a session passed in belongs to the caller.
