@@ -37,12 +37,12 @@ export function verifierSettings(
   env: Record<string, string | undefined> = process.env,
 ): VerifierSettings {
   const settings = { ...(data ?? splitFrontmatter(readFileSync(FILE, 'utf8')).data) } as VerifierSettings;
-  // CI or one machine can run the verifier on another ACP provider without editing the prompt.
-  if (env.E2E_VERIFIER_PROVIDER) {
+  // CI or one machine can run the verifier on another provider without editing the prompt file.
+  if (!data && env.E2E_VERIFIER_PROVIDER) {
     settings.provider = env.E2E_VERIFIER_PROVIDER as VerifierSettings['provider'];
     delete settings.model;
   }
-  if (env.E2E_VERIFIER_MODEL) settings.model = env.E2E_VERIFIER_MODEL;
+  if (!data && env.E2E_VERIFIER_MODEL) settings.model = env.E2E_VERIFIER_MODEL;
   if (!PROVIDERS.includes(settings.provider)) {
     throw new Error(`e2e verifier: provider must be one of ${PROVIDERS.join(', ')}, not ${String(settings.provider)}`);
   }

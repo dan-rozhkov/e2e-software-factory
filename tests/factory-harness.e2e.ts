@@ -112,7 +112,7 @@ test.describe('e2e verifier', { tags: ['factory'] }, () => {
   };
 
   test('runs on Claude Code over ACP by default, so a Claude subscription is enough', () => {
-    expect(verifierSettings().provider).toBe('acp-claude');
+    expect(verifierSettings(undefined, {}).provider).toBe('acp-claude');
   });
 
   test('acp-claude gets the Claude key or subscription token and nothing else', () => {
