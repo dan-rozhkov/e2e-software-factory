@@ -1,14 +1,18 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { claudeAuthEnv } from './agent.ts';
-import { loadEnv, loadFactoryConfig, requireEnv, ROOT } from './config.ts';
+import { loadEnv, loadFactoryConfig, ROOT } from './config.ts';
 import { GitHub, sleep } from './github.ts';
 import { runIssue } from './pipeline.ts';
 import { loadAgentPrompt } from './prompts.ts';
 import { RUNS_DIR } from './trace/recorder.ts';
-import { Workspace } from './sandbox.ts';
+import { harnessFiles, resolveHarness, signIn } from './harness.ts';
+import { CONTAINER_LABEL, OWNER_LABEL, staleContainers } from './sandbox/docker.ts';
+import { killAllSandboxes } from './sandbox/index.ts';
+import { verifierEnv, verifierFiles, verifierSettings } from './verifier.ts';
+import { Workspace } from './workspace.ts';
 import { serveTraces } from './trace/viewer.ts';
 
 const HELP = `e2e software factory
@@ -17,9 +21,10 @@ Usage:
   pnpm factory run <issue>        Plan, implement, review, and merge one issue
   pnpm factory watch              Pick up open issues labeled "factory", one at a time
   pnpm factory traces [--port]    Browse the traces of every run (default port 4400)
-  pnpm factory template [name]    Build the E2B templates (workspace, chromium, or both)
-  pnpm factory doctor             Check keys, prompts, the repository, and the E2B templates
-  pnpm factory smoke              Run this checkout's e2e suite in an E2B sandbox, as the agents do
+  pnpm factory template           Build the Docker sandbox image with every harness installed
+  pnpm factory doctor             Check the sandbox, each agent's harness and sign-in, the verifier, and the repository
+  pnpm factory smoke              Run this checkout's e2e suite in a sandbox, as the agents do
+  pnpm factory cleanup            Remove sandbox containers a stopped run left behind
 `;
 
 loadEnv();
@@ -28,6 +33,7 @@ const { positionals, values } = parseArgs({
   options: {
     port: { type: 'string', default: '4400' },
     interval: { type: 'string', default: '60' },
+    all: { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h' },
   },
 });
@@ -39,6 +45,14 @@ if (values.help || !command) {
 }
 
 const config = await loadFactoryConfig();
+
+// Ctrl-C or a stopped job removes the sandboxes this run started instead of leaving them running.
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    console.error(`\n${signal}: removing this run's sandboxes`);
+    void killAllSandboxes().finally(() => process.exit(130));
+  });
+}
 
 switch (command) {
   case 'run': {
@@ -55,10 +69,7 @@ switch (command) {
     serveTraces(RUNS_DIR, Number(values.port));
     break;
   case 'template':
-    execFileSync('node', ['factory/template/build.ts', ...(argument ? [argument] : [])], {
-      cwd: ROOT,
-      stdio: 'inherit',
-    });
+    buildImage();
     break;
   case 'doctor':
     await doctor();
@@ -66,9 +77,35 @@ switch (command) {
   case 'smoke':
     await smoke();
     break;
+  case 'cleanup':
+    cleanup();
+    break;
   default:
     console.log(HELP);
     process.exitCode = 1;
+}
+
+/** Builds the sandbox image with every harness from the config installed. */
+function buildImage(): void {
+  const installs = Object.values(config.harnesses)
+    .map((harness) => harness.install)
+    .filter(Boolean)
+    .join(' && ');
+  console.log(`Building ${config.sandbox.image} with ${Object.keys(config.harnesses).join(', ')}`);
+  execFileSync(
+    'docker',
+    [
+      'build',
+      '-t',
+      config.sandbox.image,
+      '--build-arg',
+      `HARNESS_INSTALL=${installs}`,
+      '-f',
+      'factory/template/Dockerfile',
+      '.',
+    ],
+    { cwd: ROOT, stdio: 'inherit' },
+  );
 }
 
 function github(): GitHub {
@@ -112,37 +149,59 @@ async function check(label: string, fn: () => unknown): Promise<void> {
   }
 }
 
+function docker(args: string[]): string {
+  return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
 async function doctor(): Promise<void> {
-  await check('Claude credentials', () => {
-    const env = claudeAuthEnv();
-    return env.ANTHROPIC_API_KEY ? 'ANTHROPIC_API_KEY' : `token for ${env.ANTHROPIC_BASE_URL ?? 'ANTHROPIC_BASE_URL'}`;
-  });
-  await check('Claude API answers', async () => {
-    const env = claudeAuthEnv();
-    const base = env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com';
-    const headers: Record<string, string> = { 'anthropic-version': '2023-06-01', 'content-type': 'application/json' };
-    if (env.ANTHROPIC_API_KEY) headers['x-api-key'] = env.ANTHROPIC_API_KEY;
-    else headers.authorization = `Bearer ${env.ANTHROPIC_AUTH_TOKEN}`;
-    const model = loadAgentPrompt('merger').model;
-    const response = await fetch(`${base}/v1/messages`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ model, max_tokens: 5, messages: [{ role: 'user', content: 'ping' }] }),
+  const { driver, image } = config.sandbox;
+  if (driver === 'docker') {
+    await check('Docker', () => `server ${docker(['version', '--format', '{{.Server.Version}}'])}`);
+    await check(`Image ${image}`, () => {
+      try {
+        docker(['image', 'inspect', image, '--format', '{{.Id}}']);
+      } catch {
+        throw new Error('missing; run `pnpm factory template`');
+      }
+      return '';
     });
-    if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
-    return `${model} via ${base}`;
-  });
-  await check(
-    'AI_GATEWAY_API_KEY (planner, reviewer, and GPT-6 Luna for e2e agent steps)',
-    () => requireEnv('AI_GATEWAY_API_KEY') && '',
-  );
-  await check('E2B_API_KEY', () => requireEnv('E2B_API_KEY') && '');
-  for (const agent of ['planner', 'implementer', 'reviewer', 'merger'] as const) {
-    await check(`Prompt ${agent}`, () => {
-      const prompt = loadAgentPrompt(agent);
-      return `${prompt.model}${prompt.effort ? ` (${prompt.effort})` : ''}`;
+  } else {
+    await check('Sandbox driver local', () => 'no isolation: agents run as you, on this machine');
+  }
+  for (const role of ['planner', 'implementer', 'reviewer', 'merger'] as const) {
+    await check(`${role}`, () => {
+      const agent = loadAgentPrompt(role);
+      const harness = resolveHarness(config, agent);
+      const [executable] = harness.command;
+      if (driver === 'docker') {
+        try {
+          docker(['run', '--rm', '--entrypoint', 'sh', image, '-c', `command -v ${executable}`]);
+        } catch {
+          throw new Error(`${executable} is not in ${image}; rebuild it with \`pnpm factory template\``);
+        }
+      } else {
+        execFileSync('sh', ['-c', `command -v ${executable}`], { stdio: 'ignore' });
+      }
+      let auth: string;
+      try {
+        auth = signIn(harness, driver);
+      } catch (error) {
+        throw new Error(`${agent.harness} has ${(error as Error).message}`, { cause: error });
+      }
+      return `${agent.harness} ${agent.model ?? '(default model)'}${agent.effort ? ` (${agent.effort})` : ''}, ${auth}`;
     });
   }
+  await check('e2e verifier', () => {
+    const verifier = verifierSettings();
+    const env = Object.keys(verifierEnv(verifier));
+    const files = harnessFiles({ files: verifierFiles(verifier) }).map((file) => file.to);
+    if (env.length === 0 && files.length === 0) {
+      if (driver === 'local' && verifier.provider.startsWith('acp-'))
+        return `${verifier.provider}, nothing forwarded: it uses your own login on this machine`;
+      throw new Error(`${verifier.provider} has no credentials in the environment`);
+    }
+    return `${verifier.provider}${verifier.model ? ` ${verifier.model}` : ''}, signs in with ${[...env, ...files].join(', ')}`;
+  });
   await check('GitHub repository', async () => {
     const client = github();
     const repo = await client.request<{ full_name: string; default_branch: string; permissions?: { push: boolean } }>(
@@ -153,21 +212,9 @@ async function doctor(): Promise<void> {
     await client.request('GET', `/branches/${config.baseBranch}`);
     return `${repo.full_name}, base branch ${config.baseBranch}`;
   });
-  await check(`E2B template ${config.sandbox.template}`, async () => {
-    const { Template } = await import('e2b');
-    if (!(await Template.exists(config.sandbox.template))) throw new Error('missing; run `pnpm factory template`');
-    return '';
-  });
-  if (config.e2e.browsers === 'e2b') {
-    await check('E2B template e2e-chromium', async () => {
-      const { Template } = await import('e2b');
-      if (!(await Template.exists('e2e-chromium'))) throw new Error('missing; run `pnpm factory template chromium`');
-      return '';
-    });
-  }
 }
 
-/** Uploads this working tree to a workspace sandbox and runs the e2e suite there, without GitHub. */
+/** Copies this working tree into a sandbox and runs the e2e suite there, as the agents do, without GitHub. */
 async function smoke(): Promise<void> {
   const workspace = await Workspace.create({
     config,
@@ -175,7 +222,7 @@ async function smoke(): Promise<void> {
     githubToken: '',
     metadata: { purpose: 'smoke' },
   });
-  console.log(`Sandbox ${workspace.id}, app at ${workspace.appUrl}`);
+  console.log(`Sandbox ${workspace.id} (${config.sandbox.driver}), app at ${workspace.appUrl}`);
   const archive = join(RUNS_DIR, '..', 'smoke.tgz');
   mkdirSync(RUNS_DIR, { recursive: true });
   try {
@@ -183,21 +230,21 @@ async function smoke(): Promise<void> {
       cwd: ROOT,
       env: { ...process.env, COPYFILE_DISABLE: '1' },
     });
-    await workspace.sandbox.files.write('/tmp/repo.tgz', readFileSync(archive).buffer);
-    await workspace.execOrThrow(`mkdir -p ${workspace.repoDir} && tar xzf /tmp/repo.tgz -C ${workspace.repoDir}`, {
-      cwd: '/home/user',
-    });
+    const copy = `${workspace.repoDir}.tgz`;
+    await workspace.sandbox.writeFile(copy, new Uint8Array(readFileSync(archive)));
+    await workspace.execOrThrow(
+      `mkdir -p ${workspace.repoDir} && tar xzf ${copy} -C ${workspace.repoDir} && rm -f ${copy}`,
+      {
+        cwd: '/',
+      },
+    );
     for (const setup of config.sandbox.setup) await workspace.execOrThrow(setup);
+    const verifier = verifierSettings();
+    for (const file of harnessFiles({ files: verifierFiles(verifier) }))
+      await workspace.writeFile(file.to, file.content);
     const result = await workspace.exec(`${config.e2e.command} --no-cache`, {
       timeoutMs: 20 * 60 * 1000,
-      envs: {
-        APP_URL: workspace.appUrl,
-        APP_PORT: String(config.e2e.appPort),
-        APP_TRAFFIC_TOKEN: workspace.trafficToken,
-        E2E_BROWSER: config.e2e.browsers,
-        E2B_API_KEY: process.env.E2B_API_KEY ?? '',
-        AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY ?? '',
-      },
+      envs: { APP_URL: workspace.appUrl, APP_PORT: String(workspace.appPort), ...verifierEnv(verifier) },
     });
     console.log(result.stdout, result.stderr);
     process.exitCode = result.exitCode;
@@ -205,4 +252,35 @@ async function smoke(): Promise<void> {
     rmSync(archive, { force: true });
     await workspace.kill();
   }
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Removes the containers of runs that stopped without cleaning up. */
+function cleanup(): void {
+  const rows = docker([
+    'ps',
+    '-a',
+    '--filter',
+    `label=${CONTAINER_LABEL}`,
+    '--format',
+    `{{.ID}}\t{{.Label "${OWNER_LABEL}"}}`,
+  ]);
+  const all = rows
+    .split('\n')
+    .filter(Boolean)
+    .map((row) => row.split('\t')[0]!);
+  const ids = values.all ? all : staleContainers(rows, hostname(), isAlive);
+  if (ids.length > 0) docker(['rm', '-f', ...ids]);
+  const kept = all.length - ids.length;
+  console.log(
+    `Removed ${ids.length} container${ids.length === 1 ? '' : 's'}${kept ? `; kept ${kept} of runs still going (--all removes them too)` : ''}`,
+  );
 }

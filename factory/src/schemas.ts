@@ -159,15 +159,19 @@ export const reviewSchema = {
   },
 } as const;
 
-export type MergeOutcome = { merged: boolean; sha: string; reason: string };
+export type MergeOutcome = { action: 'merge' | 'pushed' | 'blocked'; reason: string };
 
 export const mergeSchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['merged', 'sha', 'reason'],
+  required: ['action', 'reason'],
   properties: {
-    merged: { type: 'boolean' },
-    sha: { type: 'string', description: 'The merge commit SHA, or empty.' },
-    reason: { type: 'string', description: 'Why the pull request was merged or not.' },
+    action: {
+      type: 'string',
+      enum: ['merge', 'pushed', 'blocked'],
+      description:
+        'merge: land the approved commit now. pushed: you committed a merge of the base branch. blocked: it cannot land.',
+    },
+    reason: { type: 'string', description: 'Why.' },
   },
 } as const;

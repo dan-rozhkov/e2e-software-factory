@@ -1,0 +1,16 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "my-endpoint": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "My OpenAI-compatible endpoint",
+      "options": {
+        "baseURL": "https://llm.example.com/v1",
+        "apiKey": "{env:OPENAI_COMPATIBLE_API_KEY}"
+      },
+      "models": {
+        "my-model": { "name": "My model" }
+      }
+    }
+  }
+}

@@ -1,10 +1,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
-import { runAgent, type AgentError } from './agent.ts';
+import { basename, join, posix } from 'node:path';
+import { runAgent, type AgentError, type AgentSession } from './agent.ts';
 import type { FactoryConfig } from './config.ts';
 import type { GitHub, Issue } from './github.ts';
-import { loadAgentPrompt, renderTask } from './prompts.ts';
-import { shellQuote, tail, Workspace } from './sandbox.ts';
+import { harnessFiles } from './harness.ts';
+import { loadAgentPrompt, renderTask, type AgentName } from './prompts.ts';
+import { verifierEnv, verifierFiles, verifierSettings } from './verifier.ts';
+import { shellQuote, tail, Workspace } from './workspace.ts';
 import {
   implementationSchema,
   mergeSchema,
@@ -16,11 +18,24 @@ import {
   type Plan,
   type Review,
 } from './schemas.ts';
-import { mergerTools, type MergeState } from './tools.ts';
+import { mergeWhenReady, type MergeState } from './tools.ts';
 import { Telemetry } from './trace/otel.ts';
 import { RunTrace, type StageTrace } from './trace/recorder.ts';
 
 const EVIDENCE_DIR = 'evidence';
+
+/**
+ * An agent's evidence path, normalized, when it names a file under `evidence/` in the repository;
+ * otherwise undefined. Keeps an agent from publishing other files, such as credentials.
+ */
+export function evidencePath(path: string): string | undefined {
+  const normalized = posix.normalize(path);
+  if (posix.isAbsolute(normalized) || normalized.startsWith('~')) return undefined;
+  if (normalized.split('/').includes('..')) return undefined;
+  return normalized.startsWith(`${EVIDENCE_DIR}/`) && normalized.length > EVIDENCE_DIR.length + 1
+    ? normalized
+    : undefined;
+}
 
 class StopRun extends Error {
   readonly label: string;
@@ -61,8 +76,21 @@ export async function runIssue(options: {
   return trace;
 }
 
-/** What a test hands the factory in place of the stages that ran before the one it exercises. */
-export type FactoryState = { workspace?: Workspace; plan?: Plan; implementation?: Implementation };
+/** How many times the merger may answer `merge` and be refused before the issue is blocked. */
+const MERGE_ATTEMPTS = 3;
+
+/**
+ * What a test hands the factory in place of the stages that ran before the one it exercises,
+ * and of the boundaries it replaces: the agent runner and the sandbox driver.
+ */
+export type FactoryState = {
+  workspace?: Workspace;
+  plan?: Plan;
+  implementation?: Implementation;
+  pullNumber?: number;
+  runAgent?: typeof runAgent;
+  createWorkspace?: (purpose: string) => Promise<Workspace>;
+};
 
 export class Factory {
   private readonly config: FactoryConfig;
@@ -75,8 +103,10 @@ export class Factory {
   private workspace: Workspace | undefined;
   private plan: Plan | undefined;
   private implementation: Implementation | undefined;
-  private implementerSession: string | undefined;
+  private implementerSession: AgentSession | undefined;
   private pullNumber: number | undefined;
+  private readonly runAgent: typeof runAgent;
+  private readonly createWorkspace: (purpose: string) => Promise<Workspace>;
 
   constructor(config: FactoryConfig, github: GitHub, issue: Issue, trace: RunTrace, state: FactoryState = {}) {
     this.config = config;
@@ -89,6 +119,17 @@ export class Factory {
     if (state.workspace) this.workspaces.push(state.workspace);
     this.plan = state.plan;
     this.implementation = state.implementation;
+    this.pullNumber = state.pullNumber;
+    this.runAgent = state.runAgent ?? runAgent;
+    this.createWorkspace =
+      state.createWorkspace ??
+      ((purpose) =>
+        Workspace.create({
+          config,
+          repo: github.repo,
+          githubToken: github.token,
+          metadata: { run: trace.data.id, issue: String(issue.number), purpose },
+        }));
   }
 
   /** Runs `step` and finishes the trace. A failure blocks the issue and shows the reason on its status comment. */
@@ -117,10 +158,13 @@ export class Factory {
     for (const label of [labels.blocked, labels.needsInfo]) await this.github.removeLabel(this.issue.number, label);
     await this.status.update('Starting');
 
-    this.workspace = await this.openWorkspace('workspace', this.config.baseBranch);
+    // The implementer's sandbox gets ready while the planner works in a sandbox of its own.
+    const opening = this.openWorkspace('workspace', this.config.baseBranch);
+    opening.catch(() => undefined);
+    await this.planStage();
+    this.workspace = await opening;
     await this.workspace.execOrThrow(`git checkout -B ${shellQuote(this.branch)}`);
 
-    await this.planStage();
     await this.implementStage();
 
     // Review until approved, then merge. If the merger has to push (for example to bring the
@@ -153,18 +197,14 @@ export class Factory {
   }
 
   async cleanup(): Promise<void> {
+    this.implementerSession?.close();
     await Promise.all(this.workspaces.map((workspace) => workspace.kill()));
   }
 
   private async openWorkspace(purpose: string, ref: string): Promise<Workspace> {
     const stage = this.trace.stage(`sandbox-${purpose}`);
     try {
-      const workspace = await Workspace.create({
-        config: this.config,
-        repo: this.github.repo,
-        githubToken: this.github.token,
-        metadata: { factoryRun: this.trace.data.id, issue: String(this.issue.number), purpose },
-      });
+      const workspace = await this.createWorkspace(purpose);
       this.workspaces.push(workspace);
       stage.update({ sandboxId: workspace.id });
       await workspace.clone(ref);
@@ -182,7 +222,8 @@ export class Factory {
     }
   }
 
-  private async planStage(): Promise<void> {
+  /** Plans the issue. Public for tests. */
+  async planStage(): Promise<void> {
     const stage = this.trace.stage('plan');
     await this.status.update('Planning');
     const comments = await this.github.listIssueComments(this.issue.number);
@@ -190,11 +231,30 @@ export class Factory {
       .filter((comment) => !comment.body.includes(STATUS_MARKER))
       .map((comment) => `**${comment.user?.login ?? 'someone'}** wrote:\n${comment.body}`)
       .join('\n\n---\n\n');
-    const { output, sessionId } = await this.agent<Plan>(stage, 'planner', 'task', planSchema, {
-      issue: { ...this.issue, body: this.issue.body ?? '(no description)' },
-      discussion: discussion || '(no comments)',
-      baseBranch: this.config.baseBranch,
-    });
+    // The planner is read-only, but a shell command can still write, commit, or change git hooks
+    // and installed tools. It works in a sandbox of its own, removed once it has answered.
+    const workspace = await this.openWorkspace('plan', this.config.baseBranch);
+    let result: Awaited<ReturnType<typeof this.agent<Plan>>>;
+    try {
+      result = await this.agent<Plan>(
+        stage,
+        'planner',
+        'task',
+        planSchema,
+        {
+          issue: { ...this.issue, body: this.issue.body ?? '(no description)' },
+          discussion: discussion || '(no comments)',
+          baseBranch: this.config.baseBranch,
+        },
+        undefined,
+        workspace,
+      );
+      result.session.close();
+    } finally {
+      this.workspaces.splice(this.workspaces.indexOf(workspace), 1);
+      await workspace.kill();
+    }
+    const { output, sessionId } = result;
     this.plan = output;
     stage.end('passed', { output, sessionId, summary: output.summary });
 
@@ -209,16 +269,22 @@ export class Factory {
   private async implementStage(): Promise<void> {
     const stage = this.trace.stage('implement');
     await this.status.update('Implementing');
-    const { output, sessionId } = await this.agent<Implementation>(stage, 'implementer', 'task', implementationSchema, {
-      issue: { ...this.issue, body: this.issue.body ?? '' },
-      plan: renderPlan(this.plan!),
-      branch: this.branch,
-      baseBranch: this.config.baseBranch,
-      evidenceDir: EVIDENCE_DIR,
-      checks: renderChecks(this.config),
-      e2eCommand: this.config.e2e.command,
-    });
-    this.implementerSession = sessionId;
+    const { output, sessionId, session } = await this.agent<Implementation>(
+      stage,
+      'implementer',
+      'task',
+      implementationSchema,
+      {
+        issue: { ...this.issue, body: this.issue.body ?? '' },
+        plan: renderPlan(this.plan!),
+        branch: this.branch,
+        baseBranch: this.config.baseBranch,
+        evidenceDir: EVIDENCE_DIR,
+        checks: renderChecks(this.config),
+        e2eCommand: this.config.e2e.command,
+      },
+    );
+    this.implementerSession = session;
     this.implementation = output;
     stage.end('passed', { output, sessionId, summary: output.summary });
     await this.collectE2eArtifacts(this.workspace!, stage);
@@ -253,7 +319,7 @@ export class Factory {
         this.implementerSession,
       );
       this.implementation = mergeImplementation(this.implementation!, output);
-      fix.end('passed', { output, sessionId: this.implementerSession, summary: output.summary });
+      fix.end('passed', { output, sessionId: this.implementerSession?.id, summary: output.summary });
     }
   }
 
@@ -287,7 +353,9 @@ export class Factory {
       problems.push(`No screenshot or video proves the change. Save them under ${EVIDENCE_DIR}/.`);
     }
     for (const item of implementation.evidence) {
-      if ((await workspace.exec(`test -s ${shellQuote(item.path)}`)).exitCode !== 0) {
+      if (!evidencePath(item.path)) {
+        problems.push(`Evidence file ${item.path} is not under ${EVIDENCE_DIR}/.`);
+      } else if ((await workspace.exec(`test -s ${shellQuote(item.path)}`)).exitCode !== 0) {
         problems.push(`Evidence file ${item.path} does not exist or is empty.`);
       }
     }
@@ -315,7 +383,7 @@ export class Factory {
       await workspace.execOrThrow(`git commit -q -m ${shellQuote(message)}`);
     }
     try {
-      await workspace.gitRemote(`push --force origin HEAD:refs/heads/${shellQuote(this.branch)}`);
+      await workspace.push(this.branch, { force: true });
     } catch (error) {
       const refusal = workflowPushRefusal((error as Error).message, this.issue.number, this.config.baseBranch);
       if (refusal) throw new StopRun(refusal, this.config.labels.blocked);
@@ -360,8 +428,8 @@ export class Factory {
       const stage = this.trace.stage('review');
       await this.status.update(`Reviewing (round ${round})`);
       try {
-        await reviewWorkspace.gitRemote(`fetch origin ${shellQuote(this.config.baseBranch)}`);
-        const { output, sessionId } = await this.agent<Review>(
+        await reviewWorkspace.fetch(this.config.baseBranch);
+        const { output, sessionId, session } = await this.agent<Review>(
           stage,
           'reviewer',
           'task',
@@ -380,6 +448,7 @@ export class Factory {
           undefined,
           reviewWorkspace,
         );
+        session.close();
         // The verdict counts only if no blocking finding contradicts it.
         const approved = output.verdict === 'approve' && !output.findings.some((f) => f.severity === 'blocking');
         stage.end('passed', {
@@ -429,85 +498,152 @@ export class Factory {
     );
   }
 
-  /** Returns true when merged, false when the branch changed and needs another review. */
-  private async mergeStage(approvedSha: string): Promise<boolean> {
+  /** The pull request as the merger sees it: mergeability, head, approved commit, and CI checks. */
+  private async pullRequestStatus(approvedSha: string): Promise<string> {
+    const pull = await this.github.getPullRequest(this.pullNumber!);
+    const checks = await this.github.checks(pull.head.sha);
+    return JSON.stringify(
+      {
+        number: pull.number,
+        state: pull.state,
+        merged: pull.merged,
+        mergeable: pull.mergeable,
+        mergeableState: pull.mergeable_state,
+        headSha: pull.head.sha,
+        approvedSha,
+        headIsApproved: pull.head.sha === approvedSha,
+        checks,
+      },
+      null,
+      2,
+    );
+  }
+
+  /**
+   * Lands the approved commit. The merger decides; the factory, which holds the GitHub token,
+   * acts. Returns true when merged, false when the merger pushed a commit that needs another review.
+   * Public for tests.
+   */
+  async mergeStage(approvedSha: string): Promise<boolean> {
     const mergeWorkspace = await this.openWorkspace('merge', this.branch);
     const stage = this.trace.stage('merge');
     await this.status.update('Merging');
+    let session: AgentSession | undefined;
     try {
-      await mergeWorkspace.gitRemote(`fetch origin ${shellQuote(this.config.baseBranch)}`);
+      await mergeWorkspace.fetch(this.config.baseBranch);
       const state: MergeState = {};
-      const { output, sessionId } = await this.agent<MergeOutcome>(
-        stage,
-        'merger',
-        'task',
-        mergeSchema,
-        {
-          pullNumber: this.pullNumber!,
-          branch: this.branch,
-          baseBranch: this.config.baseBranch,
-          approvedSha,
-          checks: renderChecks(this.config),
-        },
-        undefined,
-        mergeWorkspace,
-        mergerTools({
+      let template = 'task';
+      let vars: Record<string, unknown> = {
+        pullNumber: this.pullNumber!,
+        branch: this.branch,
+        baseBranch: this.config.baseBranch,
+        approvedSha,
+        status: await this.pullRequestStatus(approvedSha),
+        checks: renderChecks(this.config),
+      };
+      for (let attempt = 1; attempt <= MERGE_ATTEMPTS; attempt++) {
+        const run = await this.agent<MergeOutcome>(
+          stage,
+          'merger',
+          template,
+          mergeSchema,
+          vars,
+          session,
+          mergeWorkspace,
+        );
+        session = run.session;
+        const decision = run.output;
+        if (decision.action === 'blocked') {
+          stage.end('failed', { output: decision, sessionId: session.id, summary: decision.reason });
+          throw new StopRun(`The merger did not merge: ${decision.reason}`, this.config.labels.blocked);
+        }
+        if (decision.action === 'pushed') {
+          const head = (await mergeWorkspace.execOrThrow('git rev-parse HEAD')).trim();
+          const onBranch =
+            (await mergeWorkspace.exec(`git merge-base --is-ancestor ${shellQuote(approvedSha)} HEAD`)).exitCode === 0;
+          if (head === approvedSha || !onBranch) {
+            const refusal =
+              head === approvedSha
+                ? `You answered pushed, but there is no new commit: HEAD is still the approved commit ${approvedSha}. Commit your change, or answer merge or blocked.`
+                : `You answered pushed, but HEAD ${head} does not build on the approved commit ${approvedSha}. Check out ${this.branch} and commit on top of it.`;
+            stage.log(`Push refused: ${refusal}`);
+            template = 'retry';
+            vars = { refusal, status: await this.pullRequestStatus(approvedSha) };
+            continue;
+          }
+          await mergeWorkspace.push(this.branch);
+          state.pushedSha = (await mergeWorkspace.execOrThrow('git rev-parse HEAD')).trim();
+          stage.end('passed', { output: decision, sessionId: session.id, summary: decision.reason });
+          this.trace.event(`The merger pushed ${state.pushedSha.slice(0, 7)}; reviewing again`);
+          // Keep the implementer's sandbox on the same commit for later fixes.
+          await this.workspace!.fetch(this.branch);
+          await this.workspace!.execOrThrow(`git reset --hard origin/${shellQuote(this.branch)}`);
+          return false;
+        }
+        const refusal = await mergeWhenReady({
           github: this.github,
-          workspace: mergeWorkspace,
-          config: this.config,
           pullNumber: this.pullNumber!,
-          branch: this.branch,
           approvedSha,
           title: this.plan!.title,
+          reason: decision.reason,
+          requiredChecks: this.config.limits.requiredChecks,
+          ciWaitMs: this.config.limits.ciWaitMs,
           state,
-        }),
-      );
-      // Trust GitHub, not the agent's report.
-      const pull = await this.github.getPullRequest(this.pullNumber!);
-      stage.end(pull.merged ? 'passed' : 'failed', { output, sessionId, summary: output.reason });
-      if (pull.merged) {
-        this.trace.event(
-          `Merged #${this.pullNumber} as ${state.mergedSha?.slice(0, 7) ?? 'a squash commit'}`,
-          pull.html_url,
-        );
-        return true;
+        });
+        // Trust GitHub, not the agent's report.
+        const pull = await this.github.getPullRequest(this.pullNumber!);
+        if (pull.merged || state.mergedSha) {
+          stage.end('passed', { output: decision, sessionId: session.id, summary: refusal });
+          this.trace.event(
+            `Merged #${this.pullNumber} as ${state.mergedSha?.slice(0, 7) ?? 'a squash commit'}`,
+            pull.html_url,
+          );
+          return true;
+        }
+        stage.log(`Merge refused: ${refusal}`);
+        template = 'retry';
+        vars = { refusal, status: await this.pullRequestStatus(approvedSha) };
       }
-      if (state.pushedSha) {
-        this.trace.event(`The merger pushed ${state.pushedSha.slice(0, 7)}; reviewing again`);
-        // Keep the implementer's sandbox on the same commit for later fixes.
-        await this.workspace!.gitRemote(`fetch origin ${shellQuote(this.branch)}`);
-        await this.workspace!.execOrThrow(`git reset --hard origin/${shellQuote(this.branch)}`);
-        return false;
-      }
-      throw new StopRun(`The merger did not merge: ${output.reason}`, this.config.labels.blocked);
+      stage.end('failed', { sessionId: session?.id, error: `refused ${MERGE_ATTEMPTS} times` });
+      throw new StopRun(`The merge was refused ${MERGE_ATTEMPTS} times`, this.config.labels.blocked);
     } finally {
+      session?.close();
       await mergeWorkspace.kill();
     }
   }
 
   private async agent<T>(
     stage: StageTrace,
-    name: 'planner' | 'implementer' | 'reviewer' | 'merger',
+    name: AgentName,
     template: string,
     schema: Record<string, unknown>,
     vars: Record<string, unknown>,
-    resume?: string,
+    session?: AgentSession,
     workspace: Workspace = this.workspace!,
-    tools?: Parameters<typeof runAgent>[0]['tools'],
   ) {
     try {
-      return await runAgent<T>({
+      // The roles that run the e2e suite get the verifier's credentials; the planner and merger do not.
+      let extraEnv: Record<string, string> = {};
+      if (!session && (name === 'implementer' || name === 'reviewer')) {
+        const verifier = verifierSettings();
+        extraEnv = verifierEnv(verifier);
+        for (const file of harnessFiles({ files: verifierFiles(verifier) }))
+          await workspace.writeFile(file.to, file.content);
+      }
+      return await this.runAgent<T>({
         agent: loadAgentPrompt(name),
         task: renderTask(name, template, vars),
         workspace,
         config: this.config,
         stage,
         schema,
-        resume,
-        tools,
+        session,
+        extraEnv,
       });
     } catch (error) {
-      stage.end('failed', { error: (error as Error).message, sessionId: (error as AgentError).sessionId });
+      if (!(error instanceof StopRun)) {
+        stage.end('failed', { error: (error as Error).message, sessionId: (error as AgentError).sessionId });
+      }
       throw error;
     }
   }
@@ -538,14 +674,20 @@ export class Factory {
   ): Promise<string> {
     const files: { path: string; content: Uint8Array; item: Evidence; preview?: string }[] = [];
     const prefix = `issue-${this.issue.number}/${this.trace.data.id}/${label}`;
-    for (const item of evidence) {
-      if ((await workspace.exec(`test -s ${shellQuote(item.path)}`)).exitCode !== 0) continue;
-      const name = basename(item.path);
-      files.push({ path: `${prefix}/${name}`, content: await workspace.readFile(item.path), item });
+    for (const listed of evidence) {
+      const path = evidencePath(listed.path);
+      if (!path) {
+        stage.log(`Skipped evidence outside ${EVIDENCE_DIR}/: ${listed.path}`);
+        continue;
+      }
+      const item = { ...listed, path };
+      if ((await workspace.exec(`test -s ${shellQuote(path)}`)).exitCode !== 0) continue;
+      const name = basename(path);
+      files.push({ path: `${prefix}/${name}`, content: await workspace.readFile(path), item });
       if (item.kind === 'video') {
-        const gif = `/tmp/${name}.gif`;
+        const gif = `${EVIDENCE_DIR}/.preview-${name}.gif`;
         const converted = await workspace.exec(
-          `ffmpeg -y -loglevel error -i ${shellQuote(item.path)} -vf "fps=8,scale=960:-1:flags=lanczos" -t 30 ${gif}`,
+          `ffmpeg -y -loglevel error -i ${shellQuote(path)} -vf "fps=8,scale=960:-1:flags=lanczos" -t 30 ${shellQuote(gif)}`,
         );
         if (converted.exitCode === 0) {
           files.push({

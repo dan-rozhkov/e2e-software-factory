@@ -1,14 +1,32 @@
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { ROOT } from '../config.ts';
-import { printMessage } from './console.ts';
+import { printEntry } from './console.ts';
 import type { Telemetry } from './otel.ts';
 import { renderRunHtml } from './viewer.ts';
 
 export const RUNS_DIR = resolve(ROOT, '.factory/runs');
 
 export type Status = 'running' | 'passed' | 'failed' | 'skipped';
+
+/** One line of an agent's transcript, condensed from the ACP session updates. */
+export type TranscriptEntry =
+  | { kind: 'session'; sessionId: string; agent?: string; model?: string; effort?: string; mode?: string }
+  | { kind: 'prompt'; text: string }
+  | { kind: 'message'; text: string }
+  | { kind: 'thought'; text: string }
+  | {
+      kind: 'tool';
+      title: string;
+      toolKind?: string;
+      status: string;
+      input?: unknown;
+      output?: unknown;
+    }
+  | { kind: 'permission'; title: string; outcome: string }
+  | { kind: 'turn'; stopReason: string; durationMs: number; costUsd?: number }
+  | { kind: 'result'; output: unknown }
+  | { kind: 'notice'; text: string };
 
 export type StageData = {
   id: string;
@@ -24,7 +42,7 @@ export type StageData = {
   costUsd?: number;
   numTurns?: number;
   usage?: { input: number; output: number; cacheRead: number; cacheWrite: number };
-  /** File with every SDK message of this stage, one JSON object per line. */
+  /** File with this stage's transcript entries, one JSON object per line. */
   transcript?: string;
   summary?: string;
   output?: unknown;
@@ -54,7 +72,6 @@ export class RunTrace {
   readonly dir: string;
   readonly data: RunData;
   readonly telemetry: Telemetry;
-  readonly sessionTotals = new Map<string, Record<'cost' | 'input' | 'output' | 'cacheRead' | 'cacheWrite', number>>();
   private seq = 0;
 
   constructor(data: Omit<RunData, 'stages' | 'events' | 'costUsd' | 'status' | 'startedAt'>, telemetry: Telemetry) {
@@ -114,39 +131,34 @@ export class StageTrace {
     this.run.save();
   }
 
-  /** Appends one SDK message to the transcript and prints a one-line summary. */
-  record(message: SDKMessage): void {
+  private readonly secrets: string[] = [];
+
+  /** Values never written to the transcript or printed: each shows as `***`. */
+  hide(values: string[]): void {
+    for (const value of values) if (value.length >= 8 && !this.secrets.includes(value)) this.secrets.push(value);
+  }
+
+  private redact(text: string): string {
+    let result = text;
+    for (const secret of this.secrets) result = result.replaceAll(secret, '***');
+    return result;
+  }
+
+  /** Appends one transcript entry and prints a one-line summary. */
+  record(raw: TranscriptEntry): void {
+    const entry = this.secrets.length ? (JSON.parse(this.redact(JSON.stringify(raw))) as TranscriptEntry) : raw;
     if (!this.data.transcript) this.data.transcript = `${this.data.id}.jsonl`;
     appendFileSync(
       join(this.run.dir, this.data.transcript),
-      `${JSON.stringify({ at: new Date().toISOString(), message })}\n`,
+      `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`,
     );
-    printMessage(this.data.agent ?? this.data.name, message);
-
-    if (message.type === 'system' && message.subtype === 'init') {
-      this.update({ sessionId: message.session_id, model: message.model });
-    }
-    if (message.type === 'result') {
-      // A resumed session reports totals that include its earlier runs, so keep only the difference.
-      const total = { cost: message.total_cost_usd, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-      for (const usage of Object.values(message.modelUsage ?? {})) {
-        total.input += usage.inputTokens;
-        total.output += usage.outputTokens;
-        total.cacheRead += usage.cacheReadInputTokens;
-        total.cacheWrite += usage.cacheCreationInputTokens;
-      }
-      const previous = this.run.sessionTotals.get(message.session_id);
-      this.run.sessionTotals.set(message.session_id, total);
-      const delta = (key: keyof typeof total) => Math.max(0, total[key] - (previous?.[key] ?? 0));
+    printEntry(this.data.agent ?? this.data.name, entry);
+    if (entry.kind === 'session')
+      this.update({ sessionId: entry.sessionId, ...(entry.model ? { model: entry.model } : {}) });
+    if (entry.kind === 'turn') {
       this.update({
-        costUsd: (this.data.costUsd ?? 0) + delta('cost'),
-        numTurns: (this.data.numTurns ?? 0) + message.num_turns,
-        usage: {
-          input: (this.data.usage?.input ?? 0) + delta('input'),
-          output: (this.data.usage?.output ?? 0) + delta('output'),
-          cacheRead: (this.data.usage?.cacheRead ?? 0) + delta('cacheRead'),
-          cacheWrite: (this.data.usage?.cacheWrite ?? 0) + delta('cacheWrite'),
-        },
+        numTurns: (this.data.numTurns ?? 0) + 1,
+        ...(entry.costUsd !== undefined ? { costUsd: (this.data.costUsd ?? 0) + entry.costUsd } : {}),
       });
     }
   }
@@ -155,7 +167,7 @@ export class StageTrace {
     if (!this.data.transcript) this.data.transcript = `${this.data.id}.jsonl`;
     appendFileSync(
       join(this.run.dir, this.data.transcript),
-      `${JSON.stringify({ at: new Date().toISOString(), log: text })}\n`,
+      `${JSON.stringify({ at: new Date().toISOString(), log: this.redact(text) })}\n`,
     );
   }
 

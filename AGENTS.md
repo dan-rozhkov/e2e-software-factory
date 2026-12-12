@@ -30,8 +30,8 @@ Every change must pass `pnpm check` and `pnpm test:e2e`.
 
 End-to-end tests use e2e; read .agents/skills/e2e/SKILL.md before writing or running one.
 
-- Agent steps run on GPT-6 Luna with high reasoning (`e2e.config.ts`). Its system prompt is `factory/prompts/e2e-verifier.md`.
-- The config starts the dev server itself. In the factory, Chromium runs in an E2B sandbox and reaches the app through `APP_URL`.
+- Agent steps run on the e2e verifier: its provider (Claude Code over ACP by default) and system prompt are in `factory/prompts/e2e-verifier.md`, which `e2e.config.ts` reads.
+- The config starts the dev server itself. In the factory, Chromium runs in the same sandbox as the app and reaches it through `APP_URL`.
 
 ## Conventions
 
@@ -44,5 +44,7 @@ End-to-end tests use e2e; read .agents/skills/e2e/SKILL.md before writing or run
 
 `factory/` holds the harness: prompts in `factory/prompts/`, code in `factory/src/`. Change it only when an issue asks for a change to the factory.
 
+- Each agent is an ACP agent (Claude Code, Codex, OpenCode, ...) that `harnesses` in `factory.config.ts` lists and a role picks with `harness:` in its `system.md`. It runs in a sandbox: a Docker container (`sandbox.driver: 'docker'`) or a temporary directory (`'local'`).
+- Agents end each turn by calling the `submit_result` tool; the factory takes the result from that call.
 - The reviewer runs the static checks and `pnpm test:e2e --no-cache`, audits the tests against each acceptance criterion, reviews the diff, then runs `pnpm test:e2e:explore --changed-since origin/<base>` (`e2e.exploreCommand` in `factory.config.ts`). Write tests that would fail without your change: tests that assert nothing or only the starting state block the review.
-- `limits.requiredChecks` in `factory.config.ts` lists CI check names that must appear and pass before `merge_pull_request` merges. The default `[]` merges once nothing is pending or failing, even with zero checks. Set it (for example `['Lint, format, typecheck', 'e2e']`) only when `FACTORY_GITHUB_TOKEN` is configured so CI runs on factory pull requests; otherwise every merge times out.
+- `limits.requiredChecks` in `factory.config.ts` lists CI check names that must appear and pass before the factory merges. The default `[]` merges once nothing is pending or failing, even with zero checks. Set it (for example `['Lint, format, typecheck', 'e2e']`) only when `FACTORY_GITHUB_TOKEN` is configured so CI runs on factory pull requests; otherwise every merge times out.

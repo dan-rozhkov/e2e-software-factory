@@ -1,48 +1,60 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import type { E2EConfig } from 'e2e';
 import { web } from '@e2e-dev/web';
-import { e2bBrowsers } from '@e2e-dev/e2b/web';
-import { gateway } from 'ai';
-import { splitFrontmatter } from './factory/src/prompts.ts';
+import { claudeCode, codex } from '@e2e-dev/acp';
+import { createAnthropic } from '@ai-sdk/anthropic';
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { verifierSettings, verifierSystem } from './factory/src/verifier.ts';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
-// The verification agent's model and system prompt live in Markdown, next to the factory's other prompts.
-const verifier = splitFrontmatter(readFileSync(new URL('./factory/prompts/e2e-verifier.md', import.meta.url), 'utf8'));
-const model = String(verifier.data.model ?? 'openai/gpt-6-luna');
-const reasoningEffort = String(verifier.data.reasoningEffort ?? 'high');
+// The verification agent's provider, model, and system prompt live in Markdown, next to the factory's other prompts.
+const verifier = verifierSettings();
+const system = verifierSystem();
+
+function agent(): NonNullable<E2EConfig['agents']>[string] {
+  switch (verifier.provider) {
+    case 'acp-claude':
+      // Claude Code signs in with ANTHROPIC_API_KEY or a subscription token (CLAUDE_CODE_OAUTH_TOKEN).
+      return { executor: claudeCode({ system, ...(verifier.model ? { model: verifier.model } : {}) }) };
+    case 'acp-codex':
+      // Codex signs in with OPENAI_API_KEY or the ChatGPT login `codex login` saved.
+      return { executor: codex({ system, ...(verifier.model ? { model: verifier.model } : {}) }) };
+    case 'anthropic':
+      return {
+        model: createAnthropic()(verifier.model!),
+        system,
+        ...(verifier.providerOptions ? { providerOptions: verifier.providerOptions } : {}),
+      };
+    case 'openai-compatible':
+      return {
+        model: createOpenAICompatible({
+          name: 'verifier',
+          baseURL: verifier.baseUrl!,
+          apiKey: process.env[verifier.apiKeyEnv!] ?? '',
+        })(verifier.model!),
+        system,
+        ...(verifier.providerOptions ? { providerOptions: verifier.providerOptions } : {}),
+      };
+  }
+}
 
 const port = Number(process.env.APP_PORT ?? 5173);
-const localUrl = `http://localhost:${port}`;
+// 127.0.0.1, not localhost: in the sandbox image Node resolves localhost to ::1 first.
+const localUrl = `http://127.0.0.1:${port}`;
 
 export default {
-  agents: {
-    default: {
-      // The Vercel AI Gateway serves the model id and reads AI_GATEWAY_API_KEY.
-      model: gateway(model),
-      providerOptions: { openai: { reasoningEffort } },
-      system: verifier.body,
-    },
-  },
+  agents: { default: agent() },
   targets: [
     {
-      // In the factory, Chromium runs in its own E2B sandbox (E2E_BROWSER=e2b) and opens the
-      // app through the workspace sandbox's public URL. Locally, it runs on this machine.
-      engine: web(
-        process.env.E2E_BROWSER === 'e2b'
-          ? {
-              browser: e2bBrowsers(),
-              // The workspace sandbox's URL is private; this header is its traffic access token.
-              headers: { 'e2b-traffic-access-token': process.env.APP_TRAFFIC_TOKEN ?? '' },
-            }
-          : {},
-      ),
+      // Chromium runs next to the app: on this machine, or inside the factory's sandbox.
+      engine: web(),
       app: {
         url: process.env.APP_URL ?? localUrl,
         readyUrl: localUrl,
         command: {
           executable: 'pnpm',
-          args: ['dev', '--port', String(port), '--strictPort'],
+          args: ['dev', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
           reuseExisting: true,
           log: '.e2e/logs/app.log',
         },

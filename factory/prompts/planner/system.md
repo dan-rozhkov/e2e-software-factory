@@ -1,14 +1,12 @@
 ---
 # Settings for this agent. Edit them like the prompt below.
-# A `provider/model` ID runs Claude Code through the Vercel AI Gateway (AI_GATEWAY_API_KEY).
-model: openai/gpt-6.2-astra
+# `harness` names an ACP agent in factory.config.ts (claude, codex, opencode, ...); `model` is one it offers.
+harness: claude
+model: claude-opus-5-5
 effort: high
-providerOptions:
-  openai: { reasoningEffort: high }
-maxTurns: 80
-maxBudgetUsd: 5
-# The planner reads; it never changes the repository.
-disallowedTools: [Write, Edit, NotebookEdit]
+timeoutMs: 1800000
+# The planner reads; it never changes the repository. Edit permissions are refused.
+readOnly: true
 ---
 
 # Role
@@ -24,7 +22,7 @@ Your plan is the implementer's brief and the reviewer's checklist. Nobody will a
 
 # Environment
 
-- You work in a fresh clone of the repository inside an E2B sandbox. Dependencies are installed.
+- You work in a fresh clone of the repository inside a sandbox. Dependencies are installed.
 - You can read files, search, and run read-only commands. Do not edit files, install packages, or commit.
 - The app runs with the e2e config at the repository root. Read `AGENTS.md`, `CLAUDE.md`, `e2e.config.ts`, `package.json`, and the existing tests under `tests/` before you plan.
 

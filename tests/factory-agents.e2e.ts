@@ -1,127 +1,19 @@
 import { readFileSync } from 'node:fs';
-import { test as base, expect } from 'e2e';
-import { agentAuthEnv, claudeAuthEnv } from '../factory/src/agent.ts';
+import { PassThrough } from 'node:stream';
+import { test, expect } from 'e2e';
 import type { FactoryConfig } from '../factory/src/config.ts';
 import type { CheckSummary, GitHub, Issue, PullRequest } from '../factory/src/github.ts';
-import { Factory, renderReview, reviewerCommands } from '../factory/src/pipeline.ts';
+import { evidencePath, Factory, renderReview, reviewerCommands } from '../factory/src/pipeline.ts';
 import { loadAgentPrompt, renderTask } from '../factory/src/prompts.ts';
-import { Workspace } from '../factory/src/sandbox.ts';
+import type { Sandbox } from '../factory/src/sandbox/index.ts';
 import type { Implementation, Plan, Review } from '../factory/src/schemas.ts';
 import { mergeWhenReady, type MergeState } from '../factory/src/tools.ts';
 import { Telemetry } from '../factory/src/trace/otel.ts';
 import { RunTrace } from '../factory/src/trace/recorder.ts';
+import { Workspace } from '../factory/src/workspace.ts';
 import factoryConfig from '../factory.config.ts';
 
-const authKeys = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'AI_GATEWAY_API_KEY'] as const;
-type AuthKey = (typeof authKeys)[number];
-
-// Each test sets only the auth variables it names; the real ones come back afterwards.
-const test = base.extend<{ authEnv: (values: Partial<Record<AuthKey, string>>) => void }>({
-  // e2e reads fixture dependencies from the parameter pattern; this fixture has none.
-  // oxlint-disable-next-line no-empty-pattern
-  authEnv: async ({}, use) => {
-    const saved = Object.fromEntries(authKeys.map((key) => [key, process.env[key]]));
-    try {
-      await use((values) => {
-        for (const key of authKeys) {
-          const value = values[key];
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-        }
-      });
-    } finally {
-      for (const key of authKeys) {
-        const value = saved[key];
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-    }
-  },
-});
-
 test.describe('factory agents', { tags: ['factory'] }, () => {
-  const gatewayUrl = 'https://ai-gateway.vercel.sh/claude-code';
-  const gatewayKey = 'test-gateway-key';
-  const anthropicKey = 'test-anthropic-key';
-
-  test('planner runs on GPT-6.2 Astra', () => {
-    const planner = loadAgentPrompt('planner');
-
-    expect(planner.model).toBe('openai/gpt-6.2-astra');
-    expect(planner.effort).toBe('high');
-  });
-
-  test('reviewer runs on Gemini 4 Neon from Vertex', () => {
-    const reviewer = loadAgentPrompt('reviewer');
-
-    expect(reviewer.model).toBe('google/gemini-4-neon');
-    expect(reviewer.providerOptions).toEqual({ gateway: { only: ['vertex'] } });
-  });
-
-  test('merger runs on Opus 5.5 at medium effort', () => {
-    const merger = loadAgentPrompt('merger');
-    const implementer = loadAgentPrompt('implementer');
-
-    expect(merger.model).toBe('claude-opus-5-5');
-    expect(merger.effort).toBe('medium');
-    expect(implementer.model).toBe('claude-opus-5-5');
-    expect(implementer.effort).toBe('medium');
-  });
-
-  test('reviewer env routes to Vertex through the AI Gateway', ({ authEnv }) => {
-    authEnv({ AI_GATEWAY_API_KEY: gatewayKey });
-
-    const env = agentAuthEnv(loadAgentPrompt('reviewer'));
-
-    expect(env.ANTHROPIC_BASE_URL).toBe(gatewayUrl);
-    expect(env.ANTHROPIC_AUTH_TOKEN).toBe(gatewayKey);
-    expect(env.ANTHROPIC_API_KEY).toBe('');
-    expect(env.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS).toBe('1');
-    expect(JSON.parse(env.CLAUDE_CODE_EXTRA_BODY ?? '{}')).toEqual({
-      providerOptions: { gateway: { only: ['vertex'] } },
-    });
-  });
-
-  test('planner env uses the gateway even with an Anthropic key', ({ authEnv }) => {
-    authEnv({ ANTHROPIC_API_KEY: anthropicKey, AI_GATEWAY_API_KEY: gatewayKey });
-
-    const env = agentAuthEnv(loadAgentPrompt('planner'));
-
-    expect(env.ANTHROPIC_BASE_URL).toBe(gatewayUrl);
-    expect(env.ANTHROPIC_AUTH_TOKEN).toBe(gatewayKey);
-    expect(env.ANTHROPIC_API_KEY).toBe('');
-    expect(JSON.parse(env.CLAUDE_CODE_EXTRA_BODY ?? '{}')).toEqual({
-      providerOptions: { openai: { reasoningEffort: 'high' } },
-    });
-  });
-
-  test('Claude agents keep the direct Anthropic path', ({ authEnv }) => {
-    authEnv({ ANTHROPIC_API_KEY: anthropicKey, AI_GATEWAY_API_KEY: gatewayKey });
-
-    const merger = agentAuthEnv(loadAgentPrompt('merger'));
-    const implementer = agentAuthEnv(loadAgentPrompt('implementer'));
-
-    expect(merger).toEqual(claudeAuthEnv());
-    expect(merger).toEqual({ ANTHROPIC_API_KEY: anthropicKey });
-    expect(merger.CLAUDE_CODE_EXTRA_BODY).toBeUndefined();
-    expect(implementer).toEqual({ ANTHROPIC_API_KEY: anthropicKey });
-  });
-
-  test('gateway agents need AI_GATEWAY_API_KEY', ({ authEnv }) => {
-    authEnv({ ANTHROPIC_API_KEY: anthropicKey });
-    const reviewer = loadAgentPrompt('reviewer');
-
-    let message = 'no error';
-    try {
-      agentAuthEnv(reviewer);
-    } catch (error) {
-      message = (error as Error).message;
-    }
-
-    expect(message).toContain('AI_GATEWAY_API_KEY');
-    expect(message).toContain('google/gemini-4-neon');
-  });
-
   test('review findings reach the implementer', () => {
     const review: Review = {
       verdict: 'request_changes',
@@ -382,29 +274,46 @@ const publishImplementation: Implementation = {
 };
 
 /**
- * Runs the production publish stage and its failure handling with E2B and GitHub replaced at
+ * Runs the production publish stage and its failure handling with the sandbox and GitHub replaced at
  * their boundaries. The sandbox answers git commands and logs them; `push` decides how the
  * remote answers the push. GitHub logs every call.
  */
 async function publish(push: { exitCode: number; stderr: string }) {
   const commands: string[] = [];
-  const sandbox = {
-    sandboxId: 'sandbox-publish',
-    getHost: (port: number) => `${port}-sandbox-publish.e2b.app`,
-    commands: {
-      async run(command: string) {
-        commands.push(command);
-        if (command.includes(' push ')) return { ...push, stdout: '' };
-        if (command === 'git diff --cached --quiet') return { exitCode: 1, stdout: '', stderr: '' };
-        if (command === 'git rev-parse HEAD') return { exitCode: 0, stdout: 'abc1234def\n', stderr: '' };
-        return { exitCode: 0, stdout: '', stderr: '' };
-      },
+  const hostGit: string[][] = [];
+  const sandbox: Sandbox = {
+    id: 'sandbox-publish',
+    home: '/home/pwuser',
+    toolsDir: '/opt/factory',
+    async exec(command: string) {
+      commands.push(command);
+      if (command === 'git diff --cached --quiet') return { exitCode: 1, stdout: '', stderr: '' };
+      if (command === 'git rev-parse HEAD') return { exitCode: 0, stdout: 'abc1234def\n', stderr: '' };
+      return { exitCode: 0, stdout: '', stderr: '' };
     },
+    spawn() {
+      return {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        exited: new Promise(() => undefined),
+        kill() {},
+      };
+    },
+    async readFile() {
+      return new Uint8Array();
+    },
+    async writeFile() {},
     async kill() {},
   };
   // The real Workspace runs the push, so its redaction of the token applies as in production.
-  const WorkspaceClass = Workspace as unknown as new (...args: unknown[]) => Workspace;
-  const workspace = new WorkspaceClass(sandbox, factoryConfig, 'e2e-inc/e2e-software-factory', githubToken);
+  const workspace = new Workspace(sandbox, factoryConfig, 'e2e-inc/e2e-software-factory', githubToken, {
+    // The host runs the push; GitHub's answer comes back on its stderr.
+    hostGit: async (args) => {
+      hostGit.push(args);
+      return args.includes('push') ? { ...push, stdout: '' } : { exitCode: 0, stdout: '', stderr: '' };
+    },
+  });
 
   const calls: { method: string; args: unknown[] }[] = [];
   const comments: string[] = [];
@@ -455,6 +364,7 @@ async function publish(push: { exitCode: number; stderr: string }) {
     saved,
     publishStage,
     commands,
+    hostGit,
     calls,
     pullCalls: calls.filter((call) => /PullRequest/.test(call.method)).map((call) => call.method),
     labelsAdded: calls.filter((call) => call.method === 'addLabels').flatMap((call) => call.args[1] as string[]),
@@ -504,15 +414,16 @@ test.describe('publish', { tags: ['factory'] }, () => {
   });
 
   test('a permitted workflow change is pushed intact and opens the pull request for review', async () => {
-    const { commands, calls, publishStage, trace, labelsAdded } = await publish(ok);
-    const pushes = commands.filter((command) => command.includes(' push '));
+    const { commands, hostGit, calls, publishStage, trace, labelsAdded } = await publish(ok);
+    const pushes = hostGit.filter((args) => args.includes('push'));
     const created = calls.find((call) => call.method === 'createPullRequest')?.args[0] as {
       head: string;
       base: string;
     };
 
     expect(pushes).toHaveLength(1);
-    expect(pushes[0]).toContain(`push --force origin HEAD:refs/heads/${branch9}`);
+    expect(pushes[0]).toContain('--force');
+    expect(pushes[0]).toContain(`refs/factory/push:refs/heads/${branch9}`);
     expect(commands.filter((command) => command.includes('.github/workflows'))).toEqual([]);
     expect(commands.filter((command) => /git (rm|reset|restore|checkout)/.test(command))).toEqual([]);
     expect(created).toMatchObject({ head: branch9, base: 'main' });
@@ -529,7 +440,7 @@ test.describe('publish', { tags: ['factory'] }, () => {
       'git add -A',
       'git diff --cached --quiet',
       expect.stringMatching(/^git commit -q -m /),
-      expect.stringContaining(`push --force origin HEAD:refs/heads/${branch9}`),
+      expect.stringMatching(/^git bundle create /),
       'git rev-parse HEAD',
     ]);
     expect(pullCalls).toEqual(['findOpenPullRequest', 'createPullRequest']);
@@ -578,5 +489,21 @@ test.describe('workflow change guidance', { tags: ['factory', 'docs'] }, () => {
     expect(section).toContain('dispatch the Factory workflow on `main` with the issue number (for example `9`)');
     expect(section).toContain('`pnpm factory run 9`');
     expect(section).toContain('does not resume the rejected push');
+  });
+});
+
+test.describe('evidence paths', { tags: ['factory'] }, () => {
+  test('accepts only files under evidence/ in the repository', () => {
+    expect(evidencePath('evidence/after.png')).toBe('evidence/after.png');
+    expect(evidencePath('./evidence/a b.webm')).toBe('evidence/a b.webm');
+    for (const path of [
+      '/home/pwuser/.codex/auth.json',
+      'evidence/../.env',
+      'src/main.ts',
+      '~/.ssh/id_ed25519',
+      'evidence',
+    ]) {
+      expect(evidencePath(path)).toBeUndefined();
+    }
   });
 });

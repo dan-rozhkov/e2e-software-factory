@@ -4,10 +4,41 @@ export default defineFactoryConfig({
   baseBranch: 'main',
   label: 'factory',
   sandbox: {
-    template: 'e2e-factory',
-    timeoutMs: 60 * 60 * 1000,
-    repoDir: '/home/user/repo',
+    // `docker` gives each agent its own container; `local` runs in a temporary directory on this machine.
+    driver: 'docker',
+    image: 'e2e-factory',
+    cpus: 4,
+    memory: '8g',
+    repoDir: 'repo',
     setup: ['pnpm install --frozen-lockfile'],
+  },
+  // Agent runtimes. Each speaks the Agent Client Protocol on stdio; a role picks one with
+  // `harness:` in factory/prompts/<role>/system.md. Add any other ACP agent the same way.
+  harnesses: {
+    // Claude Code: ANTHROPIC_API_KEY, or a Claude subscription token from `claude setup-token`.
+    claude: {
+      command: ['claude-agent-acp'],
+      install: 'npm install -g @agentclientprotocol/claude-agent-acp@0.117.0',
+      env: ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'],
+    },
+    // Codex: OPENAI_API_KEY, or a ChatGPT subscription saved by `codex login`.
+    codex: {
+      command: ['codex-acp'],
+      install: 'npm install -g @agentclientprotocol/codex-acp@2.13.0',
+      env: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'],
+      files: [{ from: '~/.codex/auth.json', to: '~/.codex/auth.json', optional: true }],
+    },
+    // OpenCode: any provider it supports, OpenAI-compatible endpoints included (factory/harness/opencode.json),
+    // with API keys or logins saved by `opencode auth login`.
+    opencode: {
+      command: ['opencode', 'acp'],
+      install: 'npm install -g opencode-ai@1.19.6',
+      env: ['OPENCODE_*', 'OPENAI_API_KEY', 'OPENAI_COMPATIBLE_API_KEY', 'OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY'],
+      files: [
+        { from: '~/.local/share/opencode/auth.json', to: '~/.local/share/opencode/auth.json', optional: true },
+        { from: 'factory/harness/opencode.json', to: '~/.config/opencode/opencode.json', optional: true },
+      ],
+    },
   },
   checks: {
     lint: 'pnpm lint',
@@ -17,7 +48,6 @@ export default defineFactoryConfig({
   e2e: {
     command: 'pnpm test:e2e',
     exploreCommand: 'pnpm test:e2e:explore',
-    browsers: 'e2b',
     appPort: 5173,
   },
   limits: {

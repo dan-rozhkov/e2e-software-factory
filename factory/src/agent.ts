@@ -1,10 +1,21 @@
-import { query, type McpServerConfig, type SDKResultMessage } from '@anthropic-ai/claude-agent-sdk';
+import type {
+  InitializeResponse,
+  NewSessionResponse,
+  RequestPermissionRequest,
+  SessionConfigOption,
+  SessionNotification,
+  ToolCallContent,
+} from '@agentclientprotocol/sdk';
+import { AcpConnection } from './acp/connection.ts';
+import { lastJsonBlock, metaOf, RESULT_SERVER, RESULT_TOOL, submittedArguments } from './acp/result.ts';
+import { validate, type JsonSchema } from './acp/schema-check.ts';
 import type { FactoryConfig } from './config.ts';
-import { isGatewayModel, type AgentPrompt, type AgentSettings } from './prompts.ts';
-import type { Workspace } from './sandbox.ts';
-import type { StageTrace } from './trace/recorder.ts';
+import { harnessEnv, harnessFiles, resolveHarness } from './harness.ts';
+import type { AgentPrompt } from './prompts.ts';
+import type { StageTrace, TranscriptEntry } from './trace/recorder.ts';
+import type { Workspace } from './workspace.ts';
 
-export type AgentRun<T> = { sessionId: string; output: T; result: SDKResultMessage };
+export type AgentRun<T> = { sessionId: string; output: T; session: AgentSession };
 
 export class AgentError extends Error {
   readonly sessionId: string | undefined;
@@ -14,54 +25,420 @@ export class AgentError extends Error {
   }
 }
 
-/**
- * How Claude Code reaches a Claude model ID such as `claude-opus-5-5`: an Anthropic API key, an explicit base URL and token,
- * or, with neither, the Vercel AI Gateway's Anthropic-compatible endpoint.
- */
-export function claudeAuthEnv(): Record<string, string> {
-  const { ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL, AI_GATEWAY_API_KEY } = process.env;
-  if (ANTHROPIC_API_KEY) return { ANTHROPIC_API_KEY, ...(ANTHROPIC_BASE_URL ? { ANTHROPIC_BASE_URL } : {}) };
-  if (ANTHROPIC_AUTH_TOKEN) {
-    return { ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY: '', ...(ANTHROPIC_BASE_URL ? { ANTHROPIC_BASE_URL } : {}) };
-  }
-  if (AI_GATEWAY_API_KEY) {
-    return {
-      ANTHROPIC_BASE_URL: 'https://ai-gateway.vercel.sh',
-      ANTHROPIC_AUTH_TOKEN: AI_GATEWAY_API_KEY,
-      ANTHROPIC_API_KEY: '',
-    };
-  }
-  throw new Error('Set ANTHROPIC_API_KEY, or AI_GATEWAY_API_KEY to reach Claude through the Vercel AI Gateway');
+const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000;
+const EDIT_KINDS = new Set(['edit', 'delete', 'move']);
+
+const RESULT_INSTRUCTIONS = `# Finishing
+
+End every turn by calling the \`${RESULT_TOOL}\` tool of the \`${RESULT_SERVER}\` MCP server with your whole result; its input schema is the result format. If it reports problems, fix them and call it again. If you cannot call tools, end your last message with the result as one \`\`\`json block instead.`;
+
+/** Permission modes, most wanted first: Codex, Claude Code, OpenCode. */
+const READ_ONLY_MODES = ['read-only', 'default', 'plan'];
+const WRITE_MODES = ['agent-full-access', 'bypassPermissions', 'build'];
+
+/** Lowercase letters and digits only, for loose matching of model and effort names. */
+/** How long an agent may take to start and open its session, at most. */
+const STARTUP_TIMEOUT_MS = 3 * 60 * 1000;
+
+/** Values of forwarded variables that hold credentials: kept out of transcripts. */
+function secretValues(env: Record<string, string>): string[] {
+  return Object.entries(env)
+    .filter(([name, value]) => /KEY|TOKEN|SECRET|PASSWORD|AUTH|CREDENTIAL|HEADERS/i.test(name) && value.length >= 8)
+    .map(([, value]) => value);
 }
 
-/** The AI Gateway's Claude Code endpoint, which serves any `provider/model` ID through Anthropic's API shape. */
-export const GATEWAY_CLAUDE_CODE_URL = 'https://ai-gateway.vercel.sh/claude-code';
+function plain(text: string | null | undefined): string {
+  return (text ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+type ToolState = {
+  title: string;
+  kind?: string;
+  status?: string;
+  rawInput?: unknown;
+  content?: ToolCallContent[];
+  meta?: Record<string, unknown>;
+};
 
 /**
- * How Claude Code reaches an agent's model. A gateway model (`provider/model`, such as GPT or
- * Gemini) always goes through the AI Gateway's `/claude-code` endpoint, even when
- * ANTHROPIC_API_KEY is set, since Anthropic cannot serve it; its `providerOptions` are sent as
- * CLAUDE_CODE_EXTRA_BODY. A Claude model ID uses `claudeAuthEnv()`.
+ * One ACP agent process in a sandbox and the one session it holds. The implementer keeps its
+ * session across prompts (task, check fixes, review fixes), so it remembers its own work.
  */
-export function agentAuthEnv(agent: AgentSettings): Record<string, string> {
-  if (!isGatewayModel(agent.model)) return claudeAuthEnv();
-  const key = process.env.AI_GATEWAY_API_KEY;
-  if (!key) throw new Error(`Set AI_GATEWAY_API_KEY: ${agent.model} runs through the Vercel AI Gateway`);
-  return {
-    ANTHROPIC_BASE_URL: GATEWAY_CLAUDE_CODE_URL,
-    ANTHROPIC_AUTH_TOKEN: key,
-    ANTHROPIC_API_KEY: '',
-    // Non-Anthropic providers (Vertex, Bedrock, OpenAI, ...) reject Anthropic's beta headers.
-    CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '1',
-    ...(agent.providerOptions
-      ? { CLAUDE_CODE_EXTRA_BODY: JSON.stringify({ providerOptions: agent.providerOptions }) }
-      : {}),
-  };
+export class AgentSession {
+  readonly id: string;
+  readonly harness: string;
+  readonly schemaKey: string;
+  private readonly connection: AcpConnection;
+  private readonly agent: AgentPrompt;
+  private stage: StageTrace | undefined;
+  private readonly tools = new Map<string, ToolState>();
+  private text = '';
+  private thought = '';
+  private costUsd: number | undefined;
+  private submitted: unknown[] = [];
+  private secrets: string[] = [];
+
+  private constructor(options: { id: string; connection: AcpConnection; agent: AgentPrompt; schemaKey: string }) {
+    this.id = options.id;
+    this.connection = options.connection;
+    this.agent = options.agent;
+    this.harness = options.agent.harness;
+    this.schemaKey = options.schemaKey;
+  }
+
+  /** Starts the harness in the workspace, opens a session, and selects the model and effort. */
+  static async open(options: {
+    agent: AgentPrompt;
+    workspace: Workspace;
+    config: FactoryConfig;
+    stage: StageTrace;
+    schema: Record<string, unknown>;
+    env: Record<string, string>;
+  }): Promise<AgentSession> {
+    const { agent, workspace, config, stage, schema } = options;
+    const harness = resolveHarness(config, agent);
+    for (const file of harnessFiles(harness)) await workspace.writeFile(file.to, file.content);
+
+    const env = { ...harnessEnv(harness), ...options.env };
+    const secrets = secretValues(env);
+    stage.hide(secrets);
+    const child = workspace.spawn(harness.command, { env });
+    let session: AgentSession | undefined;
+    const pendingUpdates: SessionNotification[] = [];
+    const connection = new AcpConnection(child, {
+      request: async (method, params) => {
+        if (method === 'session/request_permission') {
+          return (session ?? fallbackPermissions(agent)).answerPermission(params as RequestPermissionRequest);
+        }
+        throw new Error(`The factory does not offer ${method}`);
+      },
+      notification: (method, params) => {
+        if (method !== 'session/update') return;
+        if (session) session.observe(params as SessionNotification);
+        else pendingUpdates.push(params as SessionNotification);
+      },
+    });
+
+    // An agent that stalls before its session is open (a login prompt, a hung sandbox) is stopped.
+    const startupMs = Math.min(agent.timeoutMs ?? DEFAULT_TIMEOUT_MS, STARTUP_TIMEOUT_MS);
+    let startupExpired = false;
+    const startup = setTimeout(() => {
+      startupExpired = true;
+      connection.close();
+    }, startupMs);
+    try {
+      const init = await connection.request<InitializeResponse>('initialize', {
+        protocolVersion: 1,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientInfo: { name: 'e2e-software-factory', version: '1' },
+      });
+      const capabilities = init.agentCapabilities as Record<string, unknown> | undefined;
+      const sessionCapabilities = (capabilities?.sessionCapabilities ?? {}) as Record<string, unknown>;
+      const system = `${agent.system}\n\n${RESULT_INSTRUCTIONS}`;
+      const encodedSchema = Buffer.from(JSON.stringify(schema)).toString('base64');
+      const created = await connection.request<NewSessionResponse>('session/new', {
+        cwd: workspace.repoDir,
+        mcpServers: [
+          // A live session on the app: screenshots, recordings, and test lines.
+          { name: 'e2e', command: 'pnpm', args: ['exec', 'e2e', 'mcp'], env: [] },
+          {
+            name: RESULT_SERVER,
+            command: 'node',
+            args: [`${workspace.sandbox.toolsDir}/result-mcp.ts`, encodedSchema],
+            env: [],
+          },
+        ],
+        ...(sessionCapabilities.systemPrompt
+          ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text: system }] } }
+          : {}),
+      });
+      session = new AgentSession({ id: created.sessionId, connection, agent, schemaKey: encodedSchema });
+      session.secrets = secrets;
+      session.stage = stage;
+      session.systemInPrompt = sessionCapabilities.systemPrompt ? undefined : system;
+      for (const update of pendingUpdates) session.observe(update);
+      const configOptions = created.configOptions ?? [];
+      const model = await session.select(configOptions, 'model', agent.model);
+      const effort = await session.select(configOptions, 'effort', agent.effort);
+      const mode = await session.selectMode(configOptions);
+      stage.record({
+        kind: 'session',
+        sessionId: created.sessionId,
+        agent: init.agentInfo?.name ?? agent.harness,
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+        ...(mode ? { mode } : {}),
+      });
+      return session;
+    } catch (error) {
+      connection.close();
+      const reason = startupExpired ? `did not start within ${startupMs}ms` : (error as Error).message;
+      throw new AgentError(`${agent.name} could not start ${harness.command.join(' ')}: ${reason}`, session?.id);
+    } finally {
+      clearTimeout(startup);
+    }
+  }
+
+  /** The system prompt, when the agent cannot take one in `session/new`: sent ahead of the first prompt. */
+  private systemInPrompt: string | undefined;
+
+  /**
+   * Picks a session option value: the model or the effort. Takes an exact value, else the one
+   * whose value, name, or description mentions the wanted id. Fails when the agent offers the
+   * option but not the value; warns when it has no such option at all.
+   */
+  private async select(
+    options: SessionConfigOption[],
+    what: 'model' | 'effort',
+    wanted: string | undefined,
+  ): Promise<string | undefined> {
+    if (!wanted) return undefined;
+    const option = options.find((entry) =>
+      what === 'model'
+        ? entry.category === 'model' || entry.id === 'model'
+        : entry.category === 'thought_level' || /effort|reasoning|thought/i.test(entry.id),
+    );
+    if (!option || option.type !== 'select') {
+      this.stage?.record({
+        kind: 'notice',
+        text: `${this.harness} offers no ${what} option; ${wanted} is not applied`,
+      });
+      return undefined;
+    }
+    const values = option.options.flatMap((entry) => ('group' in entry ? entry.options : [entry])) as {
+      value: string;
+      name?: string;
+      description?: string | null;
+    }[];
+    // `claude-opus-5-5` also matches an entry named `Opus 5.5`. Values and names come before
+    // descriptions: a `default` entry describes the model it stands for.
+    const targets = [plain(wanted), plain(wanted).replace(/^claude/, '')].filter(Boolean);
+    const mentions = (texts: (string | null | undefined)[], target: string) =>
+      texts.some((text) => plain(text).includes(target));
+    const byField = (field: (entry: (typeof values)[number]) => (string | null | undefined)[]) =>
+      targets.map((target) => values.find((entry) => mentions(field(entry), target))).find(Boolean);
+    const match =
+      values.find((entry) => entry.value === wanted) ??
+      values.find((entry) => targets.includes(plain(entry.value))) ??
+      byField((entry) => [entry.value, entry.name]) ??
+      byField((entry) => [entry.description]);
+    if (!match) {
+      throw new Error(
+        `${this.harness} does not offer ${what} ${wanted}; it offers ${values.map((entry) => entry.value).join(', ')}`,
+      );
+    }
+    await this.connection.request('session/set_config_option', {
+      sessionId: this.id,
+      configId: option.id,
+      value: match.value,
+    });
+    return match.value;
+  }
+
+  /**
+   * Picks the harness's permission mode. A read-only agent gets the mode that asks before every
+   * edit, so the factory can refuse it; any other agent gets the mode that never stops to ask:
+   * the sandbox is its boundary. Keeps the harness default when no known mode is offered.
+   */
+  private async selectMode(options: SessionConfigOption[]): Promise<string | undefined> {
+    const option = options.find((entry) => entry.category === 'mode' || entry.id === 'mode');
+    if (!option || option.type !== 'select') return undefined;
+    const values = option.options.flatMap((entry) => ('group' in entry ? entry.options : [entry])) as {
+      value: string;
+    }[];
+    const preferred = this.agent.readOnly ? READ_ONLY_MODES : WRITE_MODES;
+    const match = preferred.find((wanted) => values.some((entry) => entry.value === wanted));
+    if (!match) return undefined;
+    if (match !== option.currentValue) {
+      await this.connection.request('session/set_config_option', {
+        sessionId: this.id,
+        configId: option.id,
+        value: match,
+      });
+    }
+    return match;
+  }
+
+  answerPermission(request: RequestPermissionRequest): unknown {
+    return permissionAnswer(this.agent, request, (entry) => this.stage?.record(entry));
+  }
+
+  private flush(): void {
+    if (this.thought.trim()) this.stage?.record({ kind: 'thought', text: this.thought });
+    if (this.text.trim()) this.stage?.record({ kind: 'message', text: this.text });
+    this.thought = '';
+  }
+
+  observe({ update }: SessionNotification): void {
+    switch (update.sessionUpdate) {
+      case 'agent_message_chunk':
+        if (update.content.type === 'text') this.text += update.content.text;
+        break;
+      case 'agent_thought_chunk':
+        if (update.content.type === 'text') this.thought += update.content.text;
+        break;
+      case 'tool_call':
+      case 'tool_call_update': {
+        const previous = this.tools.get(update.toolCallId);
+        const state: ToolState = {
+          title: update.title ?? previous?.title ?? 'tool',
+          kind: update.kind ?? previous?.kind,
+          status: update.status ?? previous?.status,
+          rawInput: update.rawInput ?? previous?.rawInput,
+          content: update.content ?? previous?.content,
+          meta: Object.keys(metaOf(update)).length > 0 ? metaOf(update) : previous?.meta,
+        };
+        this.tools.set(update.toolCallId, state);
+        if (state.status === 'completed' || state.status === 'failed') {
+          if (this.text.trim() || this.thought.trim()) {
+            this.flush();
+            this.text = '';
+          }
+          this.tools.delete(update.toolCallId);
+          this.stage?.record({
+            kind: 'tool',
+            title: state.title,
+            ...(state.kind ? { toolKind: state.kind } : {}),
+            status: state.status,
+            input: state.rawInput,
+            ...(state.content ? { output: toolOutput(state.content) } : {}),
+          });
+          const args = submittedArguments({
+            rawInput: state.rawInput,
+            title: state.title,
+            meta: state.meta,
+          });
+          if (args !== undefined) this.submitted.push(args);
+        }
+        break;
+      }
+      case 'usage_update':
+        if (update.cost && update.cost.currency === 'USD') this.costUsd = update.cost.amount;
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Sends one prompt and waits for the end of the turn, or cancels it after `timeoutMs`. */
+  private async prompt(text: string): Promise<{ stopReason: string; text: string }> {
+    const timeoutMs = this.agent.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const full = this.systemInPrompt ? `${this.systemInPrompt}\n\n---\n\n${text}` : text;
+    this.systemInPrompt = undefined;
+    this.stage?.record({ kind: 'prompt', text: full });
+    this.text = '';
+    const costBefore = this.costUsd;
+    const started = Date.now();
+    let timer: NodeJS.Timeout | undefined;
+    const turn = this.connection.request<{ stopReason: string }>('session/prompt', {
+      sessionId: this.id,
+      prompt: [{ type: 'text', text: full }],
+    });
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        this.connection.notify('session/cancel', { sessionId: this.id });
+        // An agent that ignores the cancel is stopped; one that ends its turn keeps its session.
+        const stop = setTimeout(() => this.close(), 5_000);
+        stop.unref();
+        turn.then(
+          () => clearTimeout(stop),
+          () => clearTimeout(stop),
+        );
+        reject(new AgentError(`${this.agent.name} timed out after ${timeoutMs}ms`, this.id));
+      }, timeoutMs);
+    });
+    try {
+      const response = await Promise.race([turn, timedOut]);
+      const message = this.text;
+      this.flush();
+      this.text = '';
+      const costUsd = this.costUsd !== undefined ? this.costUsd - (costBefore ?? 0) : undefined;
+      this.stage?.record({
+        kind: 'turn',
+        stopReason: response.stopReason,
+        durationMs: Date.now() - started,
+        ...(costUsd !== undefined ? { costUsd } : {}),
+      });
+      return { stopReason: response.stopReason, text: message };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Runs one task and returns the result the agent submitted, checked against `schema`. Without
+   * a valid result, it asks once more in the same session, then fails.
+   */
+  async run<T>(stage: StageTrace, task: string, schema: Record<string, unknown>): Promise<T> {
+    this.stage = stage;
+    stage.hide(this.secrets);
+    stage.update({ sessionId: this.id });
+    let problems: string[] = ['no result was submitted'];
+    let request = task;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      this.submitted = [];
+      const turn = await this.prompt(request);
+      if (turn.stopReason === 'refusal') throw new AgentError(`${this.agent.name} refused the task`, this.id);
+      const candidates = this.submitted.toReversed();
+      // A json block in the message counts only when the agent never called the tool.
+      const block = this.submitted.length === 0 ? lastJsonBlock(turn.text) : undefined;
+      if (block !== undefined) candidates.push(block);
+      for (const candidate of candidates) {
+        const errors = validate(schema as JsonSchema, candidate);
+        if (errors.length === 0) {
+          stage.record({ kind: 'result', output: candidate });
+          return candidate as T;
+        }
+        if (candidate === candidates[0]) problems = errors;
+      }
+      if (candidates.length === 0) problems = ['no result was submitted'];
+      request = `Your turn ended without a valid result:\n${problems.map((problem) => `- ${problem}`).join('\n')}\n\nCall \`${RESULT_TOOL}\` now with the whole result.`;
+    }
+    throw new AgentError(`${this.agent.name} returned no valid result: ${problems.join('; ')}`, this.id);
+  }
+
+  close(): void {
+    if (!this.connection.closed) this.connection.close();
+  }
+}
+
+/** Answers a permission request: a read-only agent may not edit, delete, or move files. */
+function permissionAnswer(
+  agent: AgentPrompt,
+  request: RequestPermissionRequest,
+  record: (entry: TranscriptEntry) => void,
+): unknown {
+  const kind = request.toolCall.kind ?? undefined;
+  const refuse = agent.readOnly === true && kind !== undefined && EDIT_KINDS.has(kind);
+  const order = refuse ? ['reject_once', 'reject_always'] : ['allow_always', 'allow_once'];
+  const option = order.map((wanted) => request.options.find((entry) => entry.kind === wanted)).find(Boolean);
+  record({
+    kind: 'permission',
+    title: request.toolCall.title ?? kind ?? 'tool',
+    outcome: refuse ? 'refused (read-only)' : 'allowed',
+  });
+  return option
+    ? { outcome: { outcome: 'selected', optionId: option.optionId } }
+    : { outcome: { outcome: 'cancelled' } };
+}
+
+function fallbackPermissions(agent: AgentPrompt): { answerPermission(request: RequestPermissionRequest): unknown } {
+  return { answerPermission: (request) => permissionAnswer(agent, request, () => undefined) };
+}
+
+function toolOutput(content: ToolCallContent[]): unknown {
+  return content.map((entry) => {
+    if (entry.type === 'content')
+      return entry.content.type === 'text' ? { type: 'text', text: entry.content.text } : entry.content;
+    if (entry.type === 'diff') return { type: 'text', text: `diff ${entry.path}` };
+    return entry;
+  });
 }
 
 /**
- * Runs one agent: Claude Code, on a Claude model or a gateway model (see `agentAuthEnv`). The Agent SDK runs on the host, the Claude Code process runs in
- * the E2B sandbox, and every message is recorded on the stage's trace.
+ * Runs one agent task. Without `session`, starts the role's harness in the workspace and opens a
+ * session; with one, continues it. `extraEnv` adds variables to a new agent process, such as the
+ * app's URL and the e2e verifier's credentials.
  */
 export async function runAgent<T>(options: {
   agent: AgentPrompt;
@@ -70,81 +447,45 @@ export async function runAgent<T>(options: {
   config: FactoryConfig;
   stage: StageTrace;
   schema: Record<string, unknown>;
-  /** Continue an earlier session of this agent in the same sandbox. */
-  resume?: string;
-  /** In-process MCP servers whose tools run on the host, for actions that need credentials. */
-  tools?: Record<string, McpServerConfig>;
+  session?: AgentSession;
+  extraEnv?: Record<string, string>;
 }): Promise<AgentRun<T>> {
-  const { agent, workspace, config, stage } = options;
+  const { agent, workspace, config, stage, schema } = options;
   stage.update({ agent: agent.name, model: agent.model, effort: agent.effort, sandboxId: workspace.id });
-  await workspace.refreshTimeout(config.sandbox.timeoutMs);
-
-  const env: Record<string, string> = {
-    ...agentAuthEnv(agent),
-    // GPT-6 Luna, through the Vercel AI Gateway, runs the agent steps of the e2e tests.
-    AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY ?? '',
-    APP_URL: workspace.appUrl,
-    APP_TRAFFIC_TOKEN: workspace.trafficToken,
-    APP_PORT: String(config.e2e.appPort),
-    E2E_BROWSER: config.e2e.browsers,
-    IS_SANDBOX: '1',
-    DISABLE_AUTOUPDATER: '1',
-    CLAUDE_AGENT_SDK_CLIENT_APP: 'e2e-software-factory',
-    ...(config.e2e.browsers === 'e2b' ? { E2B_API_KEY: process.env.E2B_API_KEY ?? '' } : {}),
-    ...stage.run.telemetry.claudeEnv(stage.span, {
-      'factory.run_id': stage.run.data.id,
-      'factory.issue': String(stage.run.data.issue.number),
-      'factory.agent': agent.name,
-      'factory.stage': stage.data.id,
-    }),
-  };
-
-  let sessionId = options.resume;
-  let result: SDKResultMessage | undefined;
-  const run = query({
-    prompt: options.task,
-    options: {
-      model: agent.model,
-      effort: agent.effort,
-      maxTurns: agent.maxTurns,
-      maxBudgetUsd: agent.maxBudgetUsd,
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: agent.system },
-      cwd: workspace.repoDir,
-      // Load the repository's CLAUDE.md, AGENTS.md pointer, and skills (the e2e skill among them).
-      settingSources: ['project'],
-      permissionMode: 'bypassPermissions',
-      allowDangerouslySkipPermissions: true,
-      disallowedTools: agent.disallowedTools,
-      strictMcpConfig: true,
-      mcpServers: {
-        // A live session on the app: screenshots, recordings, and test lines.
-        e2e: { type: 'stdio', command: 'pnpm', args: ['exec', 'e2e', 'mcp'] },
-        ...options.tools,
+  let session = options.session;
+  if (session && session.schemaKey !== Buffer.from(JSON.stringify(schema)).toString('base64')) {
+    throw new AgentError(`${agent.name}: a session keeps the result schema it was opened with`, session.id);
+  }
+  if (!session) {
+    session = await AgentSession.open({
+      agent,
+      workspace,
+      config,
+      stage,
+      schema,
+      env: {
+        APP_URL: workspace.appUrl,
+        APP_PORT: String(workspace.appPort),
+        IS_SANDBOX: '1',
+        DISABLE_AUTOUPDATER: '1',
+        ...(agent.harness === 'claude'
+          ? stage.run.telemetry.claudeEnv(stage.span, {
+              'factory.run_id': stage.run.data.id,
+              'factory.issue': String(stage.run.data.issue.number),
+              'factory.agent': agent.name,
+              'factory.stage': stage.data.id,
+            })
+          : {}),
+        ...options.extraEnv,
       },
-      outputFormat: { type: 'json_schema', schema: options.schema },
-      resume: options.resume,
-      env,
-      spawnClaudeCodeProcess: workspace.claudeSpawner((data) => stage.log(`[stderr] ${data}`)),
-    },
-  });
-
+    });
+  }
   try {
-    for await (const message of run) {
-      stage.record(message);
-      if (message.type === 'system' && message.subtype === 'init') sessionId = message.session_id;
-      if (message.type === 'result') result = message;
-    }
+    const output = await session.run<T>(stage, options.task, schema);
+    return { sessionId: session.id, output, session };
   } catch (error) {
-    // After an error result, query() throws; the result itself explains the failure.
-    if (!result) throw new AgentError(`${agent.name} crashed: ${(error as Error).message}`, sessionId);
+    // A session this call opened dies with it; a session passed in belongs to the caller.
+    if (!options.session) session.close();
+    throw error;
   }
-
-  if (!result) throw new AgentError(`${agent.name} ended without a result`, sessionId);
-  if (result.subtype !== 'success') {
-    throw new AgentError(`${agent.name} failed: ${result.subtype} ${result.errors.join('; ')}`, sessionId);
-  }
-  if (result.structured_output === undefined) {
-    throw new AgentError(`${agent.name} returned no structured output`, sessionId);
-  }
-  return { sessionId: result.session_id, output: result.structured_output as T, result };
 }

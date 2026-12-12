@@ -34,6 +34,11 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - uses: docker/setup-buildx-action@v3
+
+      # One Docker container per agent, from this image: the harnesses in factory.config.ts and Chromium.
+      - name: Build the sandbox image
+        run: pnpm factory template
 
       - name: Run the factory
         run: pnpm factory run ${{ github.event.issue.number || inputs.issue }}
@@ -41,9 +46,11 @@ jobs:
           # Pull requests opened with the default GITHUB_TOKEN don't trigger other workflows,
           # so CI would never run on them. A PAT or GitHub App token in FACTORY_GITHUB_TOKEN fixes that.
           GITHUB_TOKEN: ${{ secrets.FACTORY_GITHUB_TOKEN || github.token }}
+          # Claude Code (every agent and the e2e verifier by default): a subscription token from
+          # `claude setup-token`, or an API key. Add the keys of any other harness you configure.
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
-          E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           # Optional: export every run as one OpenTelemetry trace (Langfuse, Honeycomb, Grafana, ...).
           OTEL_EXPORTER_OTLP_ENDPOINT: ${{ vars.OTEL_EXPORTER_OTLP_ENDPOINT }}
           OTEL_EXPORTER_OTLP_HEADERS: ${{ secrets.OTEL_EXPORTER_OTLP_HEADERS }}

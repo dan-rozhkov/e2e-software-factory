@@ -1,6 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { EffortLevel } from '@anthropic-ai/claude-agent-sdk';
 import { parse } from 'yaml';
 import { ROOT } from './config.ts';
 
@@ -8,22 +7,19 @@ export type AgentName = 'planner' | 'implementer' | 'reviewer' | 'merger';
 
 /** Agent settings, read from the frontmatter of `factory/prompts/<agent>/system.md`. */
 export type AgentSettings = {
-  model: string;
-  effort?: EffortLevel;
-  maxTurns?: number;
-  maxBudgetUsd?: number;
-  /** Built-in tools the agent may not use, such as `Write` for a read-only agent. */
-  disallowedTools?: string[];
-  /** AI Gateway provider options for gateway models (`provider/model`), sent as CLAUDE_CODE_EXTRA_BODY. */
-  providerOptions?: Record<string, unknown>;
+  /** A key of `harnesses` in factory.config.ts: the ACP agent that runs this role. */
+  harness: string;
+  /** A model the harness offers, such as `claude-opus-5-5`. Omitted: the harness's default. */
+  model?: string;
+  /** Reasoning effort, when the harness offers it as a session option. */
+  effort?: string;
+  /** How long one prompt may run before the factory cancels it. Default one hour. */
+  timeoutMs?: number;
+  /** The agent may read and run commands but not edit files: edit permissions are refused. */
+  readOnly?: boolean;
 };
 
 export type AgentPrompt = AgentSettings & { name: AgentName; system: string };
-
-/** A model ID written as `provider/model`, such as `google/gemini-4-neon`, is served by the Vercel AI Gateway. */
-export function isGatewayModel(model: string): boolean {
-  return model.includes('/');
-}
 
 export const PROMPTS_DIR = resolve(ROOT, 'factory/prompts');
 
@@ -36,7 +32,7 @@ export function splitFrontmatter(text: string): { data: Record<string, unknown>;
 export function loadAgentPrompt(name: AgentName): AgentPrompt {
   const file = resolve(PROMPTS_DIR, name, 'system.md');
   const { data, body } = splitFrontmatter(readFileSync(file, 'utf8'));
-  if (typeof data.model !== 'string') throw new Error(`${file}: frontmatter needs a \`model\``);
+  if (typeof data.harness !== 'string') throw new Error(`${file}: frontmatter needs a \`harness\``);
   return { ...(data as AgentSettings), name, system: body };
 }
 
