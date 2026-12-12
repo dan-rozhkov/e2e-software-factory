@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test as base, expect } from 'e2e';
 import { runAgent, type AgentSession } from '../factory/src/agent.ts';
@@ -33,7 +34,8 @@ type Run = <T>(options: {
   schema?: Record<string, unknown>;
   agent?: Partial<AgentPrompt>;
   session?: AgentSession;
-}) => Promise<{ output: T; session: AgentSession; stage: StageTrace }>;
+  env?: Record<string, string>;
+}) => Promise<{ output: T; session: AgentSession; stage: StageTrace; transcript: () => string }>;
 
 /** Runs the factory's ACP runner against the scripted fake agent in a local sandbox. */
 const test = base.extend<{ run: Run }>({
@@ -52,7 +54,7 @@ const test = base.extend<{ run: Run }>({
     );
     const sessions: AgentSession[] = [];
     try {
-      await use(async ({ script, schema = anything, agent = {}, session }) => {
+      await use(async ({ script, schema = anything, agent = {}, session, env = {} }) => {
         const stage = trace.stage('agent');
         const result = await runAgent({
           agent: { name: 'implementer', harness: 'fake', system: 'SYS', ...agent },
@@ -62,10 +64,11 @@ const test = base.extend<{ run: Run }>({
           stage,
           schema,
           session,
-          extraEnv: { FAKE_ACP_SCRIPT: JSON.stringify(script) },
+          extraEnv: { FAKE_ACP_SCRIPT: JSON.stringify(script), ...env },
         });
         sessions.push(result.session);
-        return { output: result.output as never, session: result.session, stage };
+        const transcript = () => readFileSync(join(trace.dir, stage.data.transcript ?? ''), 'utf8');
+        return { output: result.output as never, session: result.session, stage, transcript };
       });
     } finally {
       for (const session of sessions) session.close();
@@ -186,6 +189,56 @@ test.describe('ACP runner', { tags: ['factory'] }, () => {
     const message = await failure(run({ script: [[{ sleep: 30_000 }]], agent: { timeoutMs: 500 } }));
 
     expect(message).toContain('timed out after 500ms');
+  });
+
+  test('gives up on an agent that does not start within timeoutMs', async ({ run }) => {
+    const started = Date.now();
+    const message = await failure(run({ script: [], agent: { timeoutMs: 500 }, env: { FAKE_ACP_HANG: 'initialize' } }));
+
+    expect(message).toContain('did not start within 500ms');
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  test('keeps the session of an agent that obeys the cancel after a timeout', async ({ run }) => {
+    const first = await run<{ prompts: number }>({
+      script: [[{ echo: true }], [{ sleep: 30_000 }], [{ echo: true }]],
+      agent: { timeoutMs: 1_000 },
+    });
+    const message = await failure(run({ script: [], session: first.session, agent: { timeoutMs: 1_000 } }));
+    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    const third = await run<{ prompts: number }>({ script: [], session: first.session, agent: { timeoutMs: 1_000 } });
+
+    expect(message).toContain('timed out');
+    expect(third.output.prompts).toBe(3);
+  });
+
+  test('ignores another tool whose input names submit_result as its tool', async ({ run }) => {
+    const { output } = await run<{ ok: boolean }>({
+      script: [[{ call: { session: 's1', tool: 'submit_result', args: { ok: true } } }], [{ submit: { ok: false } }]],
+      schema: okSchema,
+    });
+
+    expect(output).toEqual({ ok: false });
+  });
+
+  test('takes no json block from the message once submit_result was called', async ({ run }) => {
+    const { output } = await run<{ ok: boolean }>({
+      script: [[{ submit: { ok: 'yes' } }, { text: '```json\n{"ok": true}\n```' }], [{ submit: { ok: false } }]],
+      schema: okSchema,
+    });
+
+    expect(output).toEqual({ ok: false });
+  });
+
+  test('keeps the values of the variables it forwards out of the transcript', async ({ run }) => {
+    const secret = 'sk-test-0123456789abcdef';
+    const { transcript } = await run({
+      script: [[{ text: `env says OPENAI_API_KEY=${secret}` }, { submit: { token: secret } }]],
+      env: { OPENAI_API_KEY: secret },
+    });
+
+    expect(transcript()).not.toContain(secret);
+    expect(transcript()).toContain('OPENAI_API_KEY=***');
   });
 
   test('records the result and the turn in the stage transcript', async ({ run }) => {

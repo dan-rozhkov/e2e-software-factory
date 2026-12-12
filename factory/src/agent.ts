@@ -37,6 +37,16 @@ const READ_ONLY_MODES = ['read-only', 'default', 'plan'];
 const WRITE_MODES = ['agent-full-access', 'bypassPermissions', 'build'];
 
 /** Lowercase letters and digits only, for loose matching of model and effort names. */
+/** How long an agent may take to start and open its session, at most. */
+const STARTUP_TIMEOUT_MS = 3 * 60 * 1000;
+
+/** Values of forwarded variables that hold credentials: kept out of transcripts. */
+function secretValues(env: Record<string, string>): string[] {
+  return Object.entries(env)
+    .filter(([name, value]) => /KEY|TOKEN|SECRET|PASSWORD|AUTH|CREDENTIAL|HEADERS/i.test(name) && value.length >= 8)
+    .map(([, value]) => value);
+}
+
 function plain(text: string | null | undefined): string {
   return (text ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
@@ -66,6 +76,7 @@ export class AgentSession {
   private thought = '';
   private costUsd: number | undefined;
   private submitted: unknown[] = [];
+  private secrets: string[] = [];
 
   private constructor(options: { id: string; connection: AcpConnection; agent: AgentPrompt; schemaKey: string }) {
     this.id = options.id;
@@ -88,7 +99,10 @@ export class AgentSession {
     const harness = resolveHarness(config, agent);
     for (const file of harnessFiles(harness)) await workspace.writeFile(file.to, file.content);
 
-    const child = workspace.spawn(harness.command, { env: { ...harnessEnv(harness), ...options.env } });
+    const env = { ...harnessEnv(harness), ...options.env };
+    const secrets = secretValues(env);
+    stage.hide(secrets);
+    const child = workspace.spawn(harness.command, { env });
     let session: AgentSession | undefined;
     const pendingUpdates: SessionNotification[] = [];
     const connection = new AcpConnection(child, {
@@ -105,6 +119,13 @@ export class AgentSession {
       },
     });
 
+    // An agent that stalls before its session is open (a login prompt, a hung sandbox) is stopped.
+    const startupMs = Math.min(agent.timeoutMs ?? DEFAULT_TIMEOUT_MS, STARTUP_TIMEOUT_MS);
+    let startupExpired = false;
+    const startup = setTimeout(() => {
+      startupExpired = true;
+      connection.close();
+    }, startupMs);
     try {
       const init = await connection.request<InitializeResponse>('initialize', {
         protocolVersion: 1,
@@ -132,6 +153,7 @@ export class AgentSession {
           : {}),
       });
       session = new AgentSession({ id: created.sessionId, connection, agent, schemaKey: encodedSchema });
+      session.secrets = secrets;
       session.stage = stage;
       session.systemInPrompt = sessionCapabilities.systemPrompt ? undefined : system;
       for (const update of pendingUpdates) session.observe(update);
@@ -150,10 +172,10 @@ export class AgentSession {
       return session;
     } catch (error) {
       connection.close();
-      throw new AgentError(
-        `${agent.name} could not start ${harness.command.join(' ')}: ${(error as Error).message}`,
-        session?.id,
-      );
+      const reason = startupExpired ? `did not start within ${startupMs}ms` : (error as Error).message;
+      throw new AgentError(`${agent.name} could not start ${harness.command.join(' ')}: ${reason}`, session?.id);
+    } finally {
+      clearTimeout(startup);
     }
   }
 
@@ -308,22 +330,25 @@ export class AgentSession {
     const costBefore = this.costUsd;
     const started = Date.now();
     let timer: NodeJS.Timeout | undefined;
+    const turn = this.connection.request<{ stopReason: string }>('session/prompt', {
+      sessionId: this.id,
+      prompt: [{ type: 'text', text: full }],
+    });
     const timedOut = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         this.connection.notify('session/cancel', { sessionId: this.id });
-        // An agent that ignores the cancel is stopped.
-        setTimeout(() => this.close(), 5_000).unref();
+        // An agent that ignores the cancel is stopped; one that ends its turn keeps its session.
+        const stop = setTimeout(() => this.close(), 5_000);
+        stop.unref();
+        turn.then(
+          () => clearTimeout(stop),
+          () => clearTimeout(stop),
+        );
         reject(new AgentError(`${this.agent.name} timed out after ${timeoutMs}ms`, this.id));
       }, timeoutMs);
     });
     try {
-      const response = await Promise.race([
-        this.connection.request<{ stopReason: string }>('session/prompt', {
-          sessionId: this.id,
-          prompt: [{ type: 'text', text: full }],
-        }),
-        timedOut,
-      ]);
+      const response = await Promise.race([turn, timedOut]);
       const message = this.text;
       this.flush();
       this.text = '';
@@ -346,6 +371,7 @@ export class AgentSession {
    */
   async run<T>(stage: StageTrace, task: string, schema: Record<string, unknown>): Promise<T> {
     this.stage = stage;
+    stage.hide(this.secrets);
     stage.update({ sessionId: this.id });
     let problems: string[] = ['no result was submitted'];
     let request = task;
@@ -354,7 +380,8 @@ export class AgentSession {
       const turn = await this.prompt(request);
       if (turn.stopReason === 'refusal') throw new AgentError(`${this.agent.name} refused the task`, this.id);
       const candidates = this.submitted.toReversed();
-      const block = lastJsonBlock(turn.text);
+      // A json block in the message counts only when the agent never called the tool.
+      const block = this.submitted.length === 0 ? lastJsonBlock(turn.text) : undefined;
       if (block !== undefined) candidates.push(block);
       for (const candidate of candidates) {
         const errors = validate(schema as JsonSchema, candidate);

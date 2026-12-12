@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, join, posix } from 'node:path';
 import { runAgent, type AgentError, type AgentSession } from './agent.ts';
 import type { FactoryConfig } from './config.ts';
 import type { GitHub, Issue } from './github.ts';
@@ -23,6 +23,19 @@ import { Telemetry } from './trace/otel.ts';
 import { RunTrace, type StageTrace } from './trace/recorder.ts';
 
 const EVIDENCE_DIR = 'evidence';
+
+/**
+ * An agent's evidence path, normalized, when it names a file under `evidence/` in the repository;
+ * otherwise undefined. Keeps an agent from publishing other files, such as credentials.
+ */
+export function evidencePath(path: string): string | undefined {
+  const normalized = posix.normalize(path);
+  if (posix.isAbsolute(normalized) || normalized.startsWith('~')) return undefined;
+  if (normalized.split('/').includes('..')) return undefined;
+  return normalized.startsWith(`${EVIDENCE_DIR}/`) && normalized.length > EVIDENCE_DIR.length + 1
+    ? normalized
+    : undefined;
+}
 
 class StopRun extends Error {
   readonly label: string;
@@ -340,7 +353,9 @@ export class Factory {
       problems.push(`No screenshot or video proves the change. Save them under ${EVIDENCE_DIR}/.`);
     }
     for (const item of implementation.evidence) {
-      if ((await workspace.exec(`test -s ${shellQuote(item.path)}`)).exitCode !== 0) {
+      if (!evidencePath(item.path)) {
+        problems.push(`Evidence file ${item.path} is not under ${EVIDENCE_DIR}/.`);
+      } else if ((await workspace.exec(`test -s ${shellQuote(item.path)}`)).exitCode !== 0) {
         problems.push(`Evidence file ${item.path} does not exist or is empty.`);
       }
     }
@@ -543,6 +558,19 @@ export class Factory {
           throw new StopRun(`The merger did not merge: ${decision.reason}`, this.config.labels.blocked);
         }
         if (decision.action === 'pushed') {
+          const head = (await mergeWorkspace.execOrThrow('git rev-parse HEAD')).trim();
+          const onBranch =
+            (await mergeWorkspace.exec(`git merge-base --is-ancestor ${shellQuote(approvedSha)} HEAD`)).exitCode === 0;
+          if (head === approvedSha || !onBranch) {
+            const refusal =
+              head === approvedSha
+                ? `You answered pushed, but there is no new commit: HEAD is still the approved commit ${approvedSha}. Commit your change, or answer merge or blocked.`
+                : `You answered pushed, but HEAD ${head} does not build on the approved commit ${approvedSha}. Check out ${this.branch} and commit on top of it.`;
+            stage.log(`Push refused: ${refusal}`);
+            template = 'retry';
+            vars = { refusal, status: await this.pullRequestStatus(approvedSha) };
+            continue;
+          }
           await mergeWorkspace.push(this.branch);
           state.pushedSha = (await mergeWorkspace.execOrThrow('git rev-parse HEAD')).trim();
           stage.end('passed', { output: decision, sessionId: session.id, summary: decision.reason });
@@ -646,14 +674,20 @@ export class Factory {
   ): Promise<string> {
     const files: { path: string; content: Uint8Array; item: Evidence; preview?: string }[] = [];
     const prefix = `issue-${this.issue.number}/${this.trace.data.id}/${label}`;
-    for (const item of evidence) {
-      if ((await workspace.exec(`test -s ${shellQuote(item.path)}`)).exitCode !== 0) continue;
-      const name = basename(item.path);
-      files.push({ path: `${prefix}/${name}`, content: await workspace.readFile(item.path), item });
+    for (const listed of evidence) {
+      const path = evidencePath(listed.path);
+      if (!path) {
+        stage.log(`Skipped evidence outside ${EVIDENCE_DIR}/: ${listed.path}`);
+        continue;
+      }
+      const item = { ...listed, path };
+      if ((await workspace.exec(`test -s ${shellQuote(path)}`)).exitCode !== 0) continue;
+      const name = basename(path);
+      files.push({ path: `${prefix}/${name}`, content: await workspace.readFile(path), item });
       if (item.kind === 'video') {
-        const gif = `/tmp/${name}.gif`;
+        const gif = `${EVIDENCE_DIR}/.preview-${name}.gif`;
         const converted = await workspace.exec(
-          `ffmpeg -y -loglevel error -i ${shellQuote(item.path)} -vf "fps=8,scale=960:-1:flags=lanczos" -t 30 ${gif}`,
+          `ffmpeg -y -loglevel error -i ${shellQuote(path)} -vf "fps=8,scale=960:-1:flags=lanczos" -t 30 ${shellQuote(gif)}`,
         );
         if (converted.exitCode === 0) {
           files.push({

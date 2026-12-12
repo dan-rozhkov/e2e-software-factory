@@ -131,8 +131,22 @@ export class StageTrace {
     this.run.save();
   }
 
+  private readonly secrets: string[] = [];
+
+  /** Values never written to the transcript or printed: each shows as `***`. */
+  hide(values: string[]): void {
+    for (const value of values) if (value.length >= 8 && !this.secrets.includes(value)) this.secrets.push(value);
+  }
+
+  private redact(text: string): string {
+    let result = text;
+    for (const secret of this.secrets) result = result.replaceAll(secret, '***');
+    return result;
+  }
+
   /** Appends one transcript entry and prints a one-line summary. */
-  record(entry: TranscriptEntry): void {
+  record(raw: TranscriptEntry): void {
+    const entry = this.secrets.length ? (JSON.parse(this.redact(JSON.stringify(raw))) as TranscriptEntry) : raw;
     if (!this.data.transcript) this.data.transcript = `${this.data.id}.jsonl`;
     appendFileSync(
       join(this.run.dir, this.data.transcript),
@@ -153,7 +167,7 @@ export class StageTrace {
     if (!this.data.transcript) this.data.transcript = `${this.data.id}.jsonl`;
     appendFileSync(
       join(this.run.dir, this.data.transcript),
-      `${JSON.stringify({ at: new Date().toISOString(), log: text })}\n`,
+      `${JSON.stringify({ at: new Date().toISOString(), log: this.redact(text) })}\n`,
     );
   }
 

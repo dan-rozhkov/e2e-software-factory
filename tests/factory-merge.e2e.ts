@@ -210,6 +210,23 @@ test.describe('merger', { tags: ['factory'] }, () => {
     expect(implementer.commands.some((command) => command.startsWith('git reset --hard origin/'))).toBe(true);
   });
 
+  test('sends pushed back to the merger when HEAD is still the approved commit', async () => {
+    const { github, merges } = fakeGitHub([true]);
+    const merger = fakeMerger([
+      { action: 'pushed', reason: 'merged main in' },
+      { action: 'merge', reason: 'green' },
+    ]);
+    const merge = fakeWorkspace({ 'git rev-parse HEAD': `${approvedSha}\n` });
+
+    const merged = await factoryWith({ github, merger, merge: merge.workspace }).mergeStage(approvedSha);
+
+    expect(merge.hostGit.filter((args) => args.includes('push'))).toEqual([]);
+    expect(merger.prompts[1]!.task).toContain('no new commit');
+    expect(merger.prompts[1]!.sameSession).toBe(true);
+    expect(merged).toBe(true);
+    expect(merges).toEqual([approvedSha]);
+  });
+
   test('stops with the merger reason when it answers blocked', async () => {
     const { github, merges } = fakeGitHub([true]);
     const merger = fakeMerger([{ action: 'blocked', reason: 'CI check e2e failed' }]);

@@ -131,7 +131,7 @@ pnpm factory doctor         # check Docker, each agent's runtime and sign-in, th
 
 #### Sandboxes
 
-`sandbox.driver` in [`factory.config.ts`](factory.config.ts) picks where agents run. `docker` (the default) starts one container per agent from the image `pnpm factory template` builds, with its CPU and memory limits; `pnpm factory cleanup` removes containers a stopped run left behind. `local` runs each agent in a temporary directory on your machine, with your user's rights and the runtimes installed on your machine: no isolation, for debugging the factory or where Docker is not available. Each local sandbox serves the app on a free port of its own, removing it stops every process it started, and it never overwrites a file of yours outside its directory.
+`sandbox.driver` in [`factory.config.ts`](factory.config.ts) picks where agents run. `docker` (the default) starts one container per agent from the image `pnpm factory template` builds, with its CPU and memory limits; Ctrl-C removes a run's containers, and `pnpm factory cleanup` removes those of runs that ended without doing so, leaving runs still going alone (`--all` removes every one). `local` runs each agent in a temporary directory on your machine, with your user's rights and the runtimes installed on your machine: no isolation, for debugging the factory or where Docker is not available. Each local sandbox serves the app on a free port of its own, removing it stops every process it started, and it never overwrites a file of yours outside its directory.
 
 ### Run it from GitHub (recommended)
 

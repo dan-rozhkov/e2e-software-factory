@@ -9,6 +9,9 @@
  * - `{ "edit": "path" }`: asks permission to edit, then submits `{ "outcome": <option kind> }`
  * - `{ "echo": true }`: submits what it received: system prompt, prompt text, prompt count, model, effort
  * - `{ "sleep": ms }`: waits, unless the prompt is cancelled first
+ * - `{ "call": {...} }`: a completed tool call with this raw input and no adapter metadata
+ *
+ * FAKE_ACP_HANG=initialize makes the agent never answer `initialize`.
  */
 import { createInterface } from 'node:readline';
 
@@ -19,6 +22,7 @@ type Action = {
   edit?: string;
   echo?: boolean;
   sleep?: number;
+  call?: unknown;
 };
 
 const script = JSON.parse(process.env.FAKE_ACP_SCRIPT ?? '[]') as Action[][];
@@ -69,6 +73,18 @@ async function play(actions: Action[], text: string): Promise<string> {
     if (action.submitCodex !== undefined) {
       submit({ server: 'factory', tool: 'submit_result', arguments: action.submitCodex }, { is_mcp_tool_call: true });
     }
+    if (action.call !== undefined) {
+      const toolCallId = `call-${nextId++}`;
+      update({
+        sessionUpdate: 'tool_call',
+        toolCallId,
+        title: 'call',
+        kind: 'other',
+        status: 'pending',
+        rawInput: action.call,
+      });
+      update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' });
+    }
     if (action.echo) submit({ system, prompt: text, prompts, model, effort, mode }, claudeMeta);
     if (action.edit !== undefined) {
       const toolCallId = `edit-${nextId++}`;
@@ -104,6 +120,7 @@ async function play(actions: Action[], text: string): Promise<string> {
 async function handle(method: string, params: Record<string, unknown>): Promise<unknown> {
   switch (method) {
     case 'initialize':
+      if (process.env.FAKE_ACP_HANG === 'initialize') return new Promise(() => undefined);
       return {
         protocolVersion: 1,
         agentCapabilities: {

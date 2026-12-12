@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect } from 'e2e';
 import type { FactoryConfig } from '../factory/src/config.ts';
+import { staleContainers } from '../factory/src/sandbox/docker.ts';
 import { LocalSandbox } from '../factory/src/sandbox/local.ts';
 import type { ExecOptions, ExecResult, Sandbox } from '../factory/src/sandbox/index.ts';
 import { Workspace } from '../factory/src/workspace.ts';
@@ -192,5 +193,13 @@ test.describe('git remote', { tags: ['factory'] }, () => {
       await workspace.kill();
       rmSync(host, { recursive: true, force: true });
     }
+  });
+});
+
+test.describe('cleanup', { tags: ['factory'] }, () => {
+  test('removes only containers whose factory process on this machine has ended', () => {
+    const rows = ['aaa\tthis-host:100', 'bbb\tthis-host:200', 'ccc\tother-host:100', 'ddd\t'].join('\n');
+
+    expect(staleContainers(rows, 'this-host', (pid) => pid === 100)).toEqual(['bbb', 'ddd']);
   });
 });

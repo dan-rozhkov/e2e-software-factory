@@ -1,10 +1,31 @@
 import { spawn } from 'node:child_process';
+import { hostname } from 'node:os';
 import type { FactoryConfig } from '../config.ts';
 import { run, wrapChild } from './process.ts';
 import type { ExecOptions, ExecResult, Sandbox, SandboxProcess } from './types.ts';
 
 /** The label every factory container carries, so `pnpm factory cleanup` can find leftovers. */
 export const CONTAINER_LABEL = 'e2e-factory';
+/** Which factory process owns a container: `<host>:<pid>`. */
+export const OWNER_LABEL = `${CONTAINER_LABEL}.owner`;
+
+/**
+ * The containers `pnpm factory cleanup` may remove, from `docker ps` rows of `<id>\t<owner>`:
+ * those whose owning process on this machine has ended, and those with no owner. Containers of a
+ * run still going, or of another machine sharing the daemon, stay.
+ */
+export function staleContainers(rows: string, host: string, isAlive: (pid: number) => boolean): string[] {
+  return rows
+    .split('\n')
+    .filter(Boolean)
+    .flatMap((row) => {
+      const [id = '', owner = ''] = row.split('\t');
+      if (!owner) return [id];
+      const at = owner.lastIndexOf(':');
+      if (owner.slice(0, at) !== host) return [];
+      return isAlive(Number(owner.slice(at + 1))) ? [] : [id];
+    });
+}
 
 /**
  * A Docker container started from the factory image. Commands run through `docker exec`.
@@ -24,6 +45,7 @@ export class DockerSandbox implements Sandbox {
   static async create(config: FactoryConfig, labels: Record<string, string>): Promise<DockerSandbox> {
     const { image, cpus, memory } = config.sandbox;
     const args = ['run', '-d', '--rm', '--init', '--label', CONTAINER_LABEL];
+    args.push('--label', `${OWNER_LABEL}=${hostname()}:${process.pid}`);
     for (const [key, value] of Object.entries(labels)) args.push('--label', `${CONTAINER_LABEL}.${key}=${value}`);
     if (cpus) args.push('--cpus', String(cpus));
     if (memory) args.push('--memory', memory);
@@ -56,12 +78,33 @@ export class DockerSandbox implements Sandbox {
     return { exitCode, stdout, stderr };
   }
 
+  /**
+   * Starts the process as the leader of its own process group in the container. Killing the
+   * `docker exec` client does not reach the container, so `kill()` stops the whole group there:
+   * the agent and every MCP server, dev server, or browser it started.
+   */
   spawn(argv: string[], options: { cwd: string; env: Record<string, string> }): SandboxProcess {
-    const child = spawn('docker', [...this.execArgs(options, true), ...argv], {
-      env: { ...process.env, ...options.env },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    return wrapChild(child);
+    const pidFile = `/tmp/factory-agent-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.pid`;
+    const child = spawn(
+      'docker',
+      [...this.execArgs(options, true), 'setsid', '-w', 'sh', '-c', 'echo $$ > "$0"; exec "$@"', pidFile, ...argv],
+      { env: { ...process.env, ...options.env }, stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+    const wrapped = wrapChild(child);
+    return {
+      ...wrapped,
+      kill: () => {
+        wrapped.kill();
+        run('docker', [
+          'exec',
+          this.id,
+          'sh',
+          '-c',
+          'kill -s KILL -- -"$(cat "$0")" 2>/dev/null; rm -f "$0"',
+          pidFile,
+        ]).catch(() => undefined);
+      },
+    };
   }
 
   async readFile(path: string): Promise<Uint8Array> {

@@ -34,7 +34,7 @@ export function submittedArguments(call: Partial<ToolCallUpdate> & { meta?: Reco
   if (isRecord(raw)) {
     const server = pick(raw, WRAPPED_SERVER);
     const tool = pick(raw, WRAPPED_TOOL);
-    if (tool === RESULT_TOOL && (server === undefined || server === RESULT_SERVER)) {
+    if (tool === RESULT_TOOL && server === RESULT_SERVER) {
       const args = pick(raw, WRAPPED_ARGS);
       return typeof args === 'string' ? safeParse(args) : args;
     }

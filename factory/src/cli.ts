@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadEnv, loadFactoryConfig, ROOT } from './config.ts';
@@ -7,8 +8,9 @@ import { GitHub, sleep } from './github.ts';
 import { runIssue } from './pipeline.ts';
 import { loadAgentPrompt } from './prompts.ts';
 import { RUNS_DIR } from './trace/recorder.ts';
-import { harnessFiles, harnessHasAuth, resolveHarness } from './harness.ts';
-import { CONTAINER_LABEL } from './sandbox/docker.ts';
+import { harnessFiles, resolveHarness, signIn } from './harness.ts';
+import { CONTAINER_LABEL, OWNER_LABEL, staleContainers } from './sandbox/docker.ts';
+import { killAllSandboxes } from './sandbox/index.ts';
 import { verifierEnv, verifierFiles, verifierSettings } from './verifier.ts';
 import { Workspace } from './workspace.ts';
 import { serveTraces } from './trace/viewer.ts';
@@ -31,6 +33,7 @@ const { positionals, values } = parseArgs({
   options: {
     port: { type: 'string', default: '4400' },
     interval: { type: 'string', default: '60' },
+    all: { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h' },
   },
 });
@@ -42,6 +45,14 @@ if (values.help || !command) {
 }
 
 const config = await loadFactoryConfig();
+
+// Ctrl-C or a stopped job removes the sandboxes this run started instead of leaving them running.
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    console.error(`\n${signal}: removing this run's sandboxes`);
+    void killAllSandboxes().finally(() => process.exit(130));
+  });
+}
 
 switch (command) {
   case 'run': {
@@ -171,21 +182,24 @@ async function doctor(): Promise<void> {
       } else {
         execFileSync('sh', ['-c', `command -v ${executable}`], { stdio: 'ignore' });
       }
-      const auth = harnessHasAuth(harness);
-      if (auth.length === 0) {
-        throw new Error(
-          `${agent.harness} has no sign-in: set one of ${(harness.env ?? []).join(', ')}${(harness.files ?? []).length ? ` or create ${harness.files!.map((file) => file.from).join(', ')}` : ''}`,
-        );
+      let auth: string;
+      try {
+        auth = signIn(harness, driver);
+      } catch (error) {
+        throw new Error(`${agent.harness} has ${(error as Error).message}`, { cause: error });
       }
-      return `${agent.harness} ${agent.model ?? '(default model)'}${agent.effort ? ` (${agent.effort})` : ''}, signs in with ${auth.join(', ')}`;
+      return `${agent.harness} ${agent.model ?? '(default model)'}${agent.effort ? ` (${agent.effort})` : ''}, ${auth}`;
     });
   }
   await check('e2e verifier', () => {
     const verifier = verifierSettings();
     const env = Object.keys(verifierEnv(verifier));
     const files = harnessFiles({ files: verifierFiles(verifier) }).map((file) => file.to);
-    if (env.length === 0 && files.length === 0)
+    if (env.length === 0 && files.length === 0) {
+      if (driver === 'local' && verifier.provider.startsWith('acp-'))
+        return `${verifier.provider}, nothing forwarded: it uses your own login on this machine`;
       throw new Error(`${verifier.provider} has no credentials in the environment`);
+    }
     return `${verifier.provider}${verifier.model ? ` ${verifier.model}` : ''}, signs in with ${[...env, ...files].join(', ')}`;
   });
   await check('GitHub repository', async () => {
@@ -240,11 +254,33 @@ async function smoke(): Promise<void> {
   }
 }
 
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Removes the containers of runs that stopped without cleaning up. */
 function cleanup(): void {
-  const ids = docker(['ps', '-aq', '--filter', `label=${CONTAINER_LABEL}`])
+  const rows = docker([
+    'ps',
+    '-a',
+    '--filter',
+    `label=${CONTAINER_LABEL}`,
+    '--format',
+    `{{.ID}}\t{{.Label "${OWNER_LABEL}"}}`,
+  ]);
+  const all = rows
     .split('\n')
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((row) => row.split('\t')[0]!);
+  const ids = values.all ? all : staleContainers(rows, hostname(), isAlive);
   if (ids.length > 0) docker(['rm', '-f', ...ids]);
-  console.log(`Removed ${ids.length} container${ids.length === 1 ? '' : 's'}`);
+  const kept = all.length - ids.length;
+  console.log(
+    `Removed ${ids.length} container${ids.length === 1 ? '' : 's'}${kept ? `; kept ${kept} of runs still going (--all removes them too)` : ''}`,
+  );
 }

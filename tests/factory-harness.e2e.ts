@@ -1,5 +1,5 @@
 import { test, expect } from 'e2e';
-import { harnessEnv, resolveHarness } from '../factory/src/harness.ts';
+import { harnessEnv, resolveHarness, signIn } from '../factory/src/harness.ts';
 import { loadAgentPrompt } from '../factory/src/prompts.ts';
 import { verifierEnv, verifierSettings } from '../factory/src/verifier.ts';
 import factoryConfig from '../factory.config.ts';
@@ -129,5 +129,30 @@ test.describe('e2e verifier', { tags: ['factory'] }, () => {
     }
 
     expect(message).toContain('baseUrl');
+  });
+});
+
+test.describe('doctor sign-in', { tags: ['factory'] }, () => {
+  const claude = factoryConfig.harnesses.claude!;
+
+  test('names what a harness signs in with', () => {
+    expect(signIn(claude, 'docker', { CLAUDE_CODE_OAUTH_TOKEN: 'oauth-token' })).toBe(
+      'signs in with CLAUDE_CODE_OAUTH_TOKEN',
+    );
+  });
+
+  test('fails in a container when nothing is forwarded, naming what would work', () => {
+    let message = '';
+    try {
+      signIn(claude, 'docker', {});
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain('no sign-in');
+    expect(message).toContain('CLAUDE_CODE_OAUTH_TOKEN');
+  });
+
+  test('on the local driver, falls back to the login of the runtime on this machine', () => {
+    expect(signIn(claude, 'local', {})).toContain('your own login');
   });
 });

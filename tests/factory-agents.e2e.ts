@@ -3,7 +3,7 @@ import { PassThrough } from 'node:stream';
 import { test, expect } from 'e2e';
 import type { FactoryConfig } from '../factory/src/config.ts';
 import type { CheckSummary, GitHub, Issue, PullRequest } from '../factory/src/github.ts';
-import { Factory, renderReview, reviewerCommands } from '../factory/src/pipeline.ts';
+import { evidencePath, Factory, renderReview, reviewerCommands } from '../factory/src/pipeline.ts';
 import { loadAgentPrompt, renderTask } from '../factory/src/prompts.ts';
 import type { Sandbox } from '../factory/src/sandbox/index.ts';
 import type { Implementation, Plan, Review } from '../factory/src/schemas.ts';
@@ -489,5 +489,21 @@ test.describe('workflow change guidance', { tags: ['factory', 'docs'] }, () => {
     expect(section).toContain('dispatch the Factory workflow on `main` with the issue number (for example `9`)');
     expect(section).toContain('`pnpm factory run 9`');
     expect(section).toContain('does not resume the rejected push');
+  });
+});
+
+test.describe('evidence paths', { tags: ['factory'] }, () => {
+  test('accepts only files under evidence/ in the repository', () => {
+    expect(evidencePath('evidence/after.png')).toBe('evidence/after.png');
+    expect(evidencePath('./evidence/a b.webm')).toBe('evidence/a b.webm');
+    for (const path of [
+      '/home/pwuser/.codex/auth.json',
+      'evidence/../.env',
+      'src/main.ts',
+      '~/.ssh/id_ed25519',
+      'evidence',
+    ]) {
+      expect(evidencePath(path)).toBeUndefined();
+    }
   });
 });

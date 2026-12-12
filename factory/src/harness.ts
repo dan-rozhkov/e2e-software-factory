@@ -79,3 +79,22 @@ export function harnessHasAuth(harness: Harness, source: Record<string, string |
   }
   return found;
 }
+
+/**
+ * What `doctor` says about a harness's sign-in. In a container the agent has only what is
+ * forwarded, so nothing forwarded is an error; on the local driver the runtime can still use its
+ * own login on this machine.
+ */
+export function signIn(
+  harness: Harness,
+  driver: 'docker' | 'local',
+  source: Record<string, string | undefined> = process.env,
+): string {
+  const found = harnessHasAuth(harness, source);
+  if (found.length > 0) return `signs in with ${found.join(', ')}`;
+  if (driver === 'local') return `nothing forwarded: ${harness.command[0]} uses your own login on this machine`;
+  const files = (harness.files ?? []).map((file) => file.from);
+  throw new Error(
+    `no sign-in: set one of ${(harness.env ?? []).join(', ')}${files.length ? ` or create ${files.join(', ')}` : ''}`,
+  );
+}
