@@ -7,7 +7,7 @@ import type { StageData } from './recorder.ts';
 /**
  * Optional OpenTelemetry export. When OTEL_EXPORTER_OTLP_ENDPOINT is set, each run is one
  * trace: a `factory.run` span, a span per stage, and under each agent stage the
- * `claude_code.*` spans that Claude Code exports from inside the sandbox.
+ * `claude_code.*` spans that Claude Code exports from inside the sandbox (for the `claude` harness).
  */
 export class Telemetry {
   private readonly provider: TracerProvider | undefined;
@@ -50,7 +50,7 @@ export class Telemetry {
       'factory.status': stage.status,
       ...(stage.costUsd !== undefined ? { 'factory.cost_usd': stage.costUsd } : {}),
       ...(stage.sessionId ? { 'session.id': stage.sessionId } : {}),
-      ...(stage.sandboxId ? { 'e2b.sandbox_id': stage.sandboxId } : {}),
+      ...(stage.sandboxId ? { 'factory.sandbox_id': stage.sandboxId } : {}),
     });
     if (stage.status === 'failed') span.setStatus({ code: SpanStatusCode.ERROR, message: stage.error });
     span.end();

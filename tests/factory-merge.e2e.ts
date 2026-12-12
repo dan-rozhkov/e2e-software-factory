@@ -1,0 +1,232 @@
+import { PassThrough } from 'node:stream';
+import { test, expect } from 'e2e';
+import type { AgentSession } from '../factory/src/agent.ts';
+import type { CheckSummary, GitHub, Issue, PullRequest } from '../factory/src/github.ts';
+import { Factory } from '../factory/src/pipeline.ts';
+import type { Sandbox } from '../factory/src/sandbox/index.ts';
+import type { MergeOutcome, Plan } from '../factory/src/schemas.ts';
+import { Telemetry } from '../factory/src/trace/otel.ts';
+import { RunTrace } from '../factory/src/trace/recorder.ts';
+import { Workspace } from '../factory/src/workspace.ts';
+import factoryConfig from '../factory.config.ts';
+
+const approvedSha = 'a'.repeat(40);
+const issue = { number: 12, title: 'Show the remaining count', body: '', html_url: '', state: 'open' } as Issue;
+const plan = { title: 'Show the remaining count' } as Plan;
+
+/** A sandbox that answers git commands and logs every command it runs. */
+function fakeWorkspace(answers: Record<string, string> = {}): { workspace: Workspace; commands: string[] } {
+  const commands: string[] = [];
+  const sandbox: Sandbox = {
+    id: 'fake',
+    home: '/home/fake',
+    toolsDir: '/opt/factory',
+    async exec(command) {
+      commands.push(command);
+      const match = Object.entries(answers).find(([prefix]) => command.startsWith(prefix));
+      return { exitCode: 0, stdout: match?.[1] ?? '', stderr: '' };
+    },
+    spawn() {
+      const stream = new PassThrough();
+      return {
+        stdin: stream,
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        exited: new Promise(() => undefined),
+        kill() {},
+      };
+    },
+    async readFile() {
+      return new Uint8Array();
+    },
+    async writeFile() {},
+    async kill() {},
+  };
+  return { workspace: new Workspace(sandbox, factoryConfig, 'e2e-inc/e2e-software-factory', 'ghs_test'), commands };
+}
+
+/** A GitHub whose pull request is mergeable at the approved commit; `mergeable` answers in turn, then stays. */
+function fakeGitHub(mergeable: boolean[] = [true]) {
+  let calls = 0;
+  const merges: string[] = [];
+  const github = {
+    repo: 'e2e-inc/e2e-software-factory',
+    token: 'ghs_test',
+    async getPullRequest() {
+      const ok = mergeable[Math.min(calls++, mergeable.length - 1)];
+      return {
+        number: 5,
+        merged: merges.length > 0,
+        mergeable: ok,
+        mergeable_state: ok ? 'clean' : 'dirty',
+        head: { sha: approvedSha },
+        html_url: '',
+        state: 'open',
+      } as unknown as PullRequest;
+    },
+    async checks(): Promise<CheckSummary> {
+      return { passed: [], failed: [], pending: [] } as unknown as CheckSummary;
+    },
+    async mergePullRequest(_number: number, sha: string) {
+      merges.push(sha);
+      return { sha: 'merged-sha' };
+    },
+    async comment() {
+      return { id: 1 };
+    },
+    async updateComment() {},
+  } as unknown as GitHub;
+  return { github, merges };
+}
+
+/** A merger that answers each prompt with the next decision, recording the prompts it got. */
+function fakeMerger(decisions: MergeOutcome[]) {
+  const prompts: { task: string; sameSession: boolean }[] = [];
+  let closed = 0;
+  const session = { id: 's1', close: () => closed++ } as unknown as AgentSession;
+  const runAgent = async (options: { task: string; session?: AgentSession }) => {
+    prompts.push({ task: options.task, sameSession: options.session === session });
+    const output = decisions.shift();
+    if (!output) throw new Error('no more decisions');
+    return { sessionId: 's1', output, session };
+  };
+  return { runAgent, prompts, closed: () => closed };
+}
+
+function factoryWith(options: {
+  github: GitHub;
+  merger: ReturnType<typeof fakeMerger>;
+  merge: Workspace;
+  workspace?: Workspace;
+}) {
+  const trace = new RunTrace(
+    {
+      id: `merge-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      repo: 'e2e-inc/e2e-software-factory',
+      issue: { number: 12, title: issue.title, url: '' },
+    },
+    new Telemetry(),
+  );
+  return new Factory(factoryConfig, options.github, issue, trace, {
+    workspace: options.workspace ?? fakeWorkspace().workspace,
+    plan,
+    pullNumber: 5,
+    runAgent: options.merger.runAgent as never,
+    createWorkspace: async () => options.merge,
+  });
+}
+
+test.describe('merger', { tags: ['factory'] }, () => {
+  test('merges the approved commit once when the merger answers merge', async () => {
+    const { github, merges } = fakeGitHub();
+    const merger = fakeMerger([{ action: 'merge', reason: 'green' }]);
+    const merge = fakeWorkspace();
+
+    const merged = await factoryWith({ github, merger, merge: merge.workspace }).mergeStage(approvedSha);
+
+    expect(merged).toBe(true);
+    expect(merges).toEqual([approvedSha]);
+    expect(merger.prompts[0]!.task).toContain(`"approvedSha": "${approvedSha}"`);
+    expect(merger.closed()).toBe(1);
+  });
+
+  test('hands a refusal back to the merger in the same session, then merges', async () => {
+    const { github, merges } = fakeGitHub([false, false, true]);
+    const merger = fakeMerger([
+      { action: 'merge', reason: 'looks fine' },
+      { action: 'merge', reason: 'try again' },
+    ]);
+
+    const merged = await factoryWith({ github, merger, merge: fakeWorkspace().workspace }).mergeStage(approvedSha);
+
+    expect(merged).toBe(true);
+    expect(merges).toEqual([approvedSha]);
+    expect(merger.prompts[1]!.task).toContain(
+      'The factory did not merge: Refused: GitHub reports the pull request as dirty',
+    );
+    expect(merger.prompts[1]!.sameSession).toBe(true);
+  });
+
+  test('blocks the issue after three refused merges', async () => {
+    const { github, merges } = fakeGitHub([false]);
+    const merger = fakeMerger([
+      { action: 'merge', reason: '1' },
+      { action: 'merge', reason: '2' },
+      { action: 'merge', reason: '3' },
+    ]);
+
+    const error = await factoryWith({ github, merger, merge: fakeWorkspace().workspace })
+      .mergeStage(approvedSha)
+      .then(
+        () => undefined,
+        (failure: Error) => failure,
+      );
+
+    expect(error?.message).toContain('refused 3 times');
+    expect(merges).toEqual([]);
+    expect(merger.prompts).toHaveLength(3);
+  });
+
+  test('pushes the merger commit without force and sends it back to review', async () => {
+    const { github, merges } = fakeGitHub([false]);
+    const merger = fakeMerger([{ action: 'pushed', reason: 'merged main in' }]);
+    const merge = fakeWorkspace({ 'git rev-parse HEAD': 'b'.repeat(40) });
+    const implementer = fakeWorkspace();
+
+    const merged = await factoryWith({
+      github,
+      merger,
+      merge: merge.workspace,
+      workspace: implementer.workspace,
+    }).mergeStage(approvedSha);
+
+    const pushes = merge.commands.filter((command) => command.includes(' push '));
+    expect(merged).toBe(false);
+    expect(merges).toEqual([]);
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]).toContain('push origin HEAD:refs/heads/factory/12-show-the-remaining-count');
+    expect(pushes[0]).not.toContain('--force');
+    expect(pushes[0]).not.toContain('ghs_test');
+    expect(implementer.commands.some((command) => command.startsWith('git reset --hard origin/'))).toBe(true);
+  });
+
+  test('stops with the merger reason when it answers blocked', async () => {
+    const { github, merges } = fakeGitHub([true]);
+    const merger = fakeMerger([{ action: 'blocked', reason: 'CI check e2e failed' }]);
+
+    const error = await factoryWith({ github, merger, merge: fakeWorkspace().workspace })
+      .mergeStage(approvedSha)
+      .then(
+        () => undefined,
+        (failure: Error) => failure,
+      );
+
+    expect(error?.message).toContain('CI check e2e failed');
+    expect(merges).toEqual([]);
+  });
+});
+
+test.describe('planner', { tags: ['factory'] }, () => {
+  test('changes a read-only planner left behind are discarded', async () => {
+    const { github } = fakeGitHub();
+    Object.assign(github, { listIssueComments: async () => [] });
+    const planOutput = {
+      ...plan,
+      actionable: true,
+      summary: 's',
+      approach: 'a',
+      steps: [],
+      files: [],
+      acceptanceCriteria: [],
+      verification: [],
+      risks: [],
+      question: '',
+    };
+    const merger = fakeMerger([planOutput as never]);
+    const workspace = fakeWorkspace({ 'git status --porcelain': ' M src/main.ts\n' });
+
+    await factoryWith({ github, merger, merge: workspace.workspace, workspace: workspace.workspace }).planStage();
+
+    expect(workspace.commands).toContain('git checkout -- . && git clean -fd');
+  });
+});

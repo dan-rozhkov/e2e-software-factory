@@ -18,13 +18,13 @@ export default defineFactoryConfig({
     // Claude Code: ANTHROPIC_API_KEY, or a Claude subscription token from `claude setup-token`.
     claude: {
       command: ['claude-agent-acp'],
-      install: 'npm install -g @agentclientprotocol/claude-agent-acp@0.117.1',
+      install: 'npm install -g @agentclientprotocol/claude-agent-acp@0.117.0',
       env: ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'],
     },
     // Codex: OPENAI_API_KEY, or a ChatGPT subscription saved by `codex login`.
     codex: {
       command: ['codex-acp'],
-      install: 'npm install -g @agentclientprotocol/codex-acp@2.14.1',
+      install: 'npm install -g @agentclientprotocol/codex-acp@2.13.0',
       env: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'],
       files: [{ from: '~/.codex/auth.json', to: '~/.codex/auth.json', optional: true }],
     },

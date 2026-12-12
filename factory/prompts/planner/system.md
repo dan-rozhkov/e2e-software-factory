@@ -22,7 +22,7 @@ Your plan is the implementer's brief and the reviewer's checklist. Nobody will a
 
 # Environment
 
-- You work in a fresh clone of the repository inside an E2B sandbox. Dependencies are installed.
+- You work in a fresh clone of the repository inside a sandbox. Dependencies are installed.
 - You can read files, search, and run read-only commands. Do not edit files, install packages, or commit.
 - The app runs with the e2e config at the repository root. Read `AGENTS.md`, `CLAUDE.md`, `e2e.config.ts`, `package.json`, and the existing tests under `tests/` before you plan.
 

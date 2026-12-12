@@ -134,9 +134,13 @@ export class StageTrace {
   /** Appends one transcript entry and prints a one-line summary. */
   record(entry: TranscriptEntry): void {
     if (!this.data.transcript) this.data.transcript = `${this.data.id}.jsonl`;
-    appendFileSync(join(this.run.dir, this.data.transcript), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
+    appendFileSync(
+      join(this.run.dir, this.data.transcript),
+      `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`,
+    );
     printEntry(this.data.agent ?? this.data.name, entry);
-    if (entry.kind === 'session') this.update({ sessionId: entry.sessionId, ...(entry.model ? { model: entry.model } : {}) });
+    if (entry.kind === 'session')
+      this.update({ sessionId: entry.sessionId, ...(entry.model ? { model: entry.model } : {}) });
     if (entry.kind === 'turn') {
       this.update({
         numTurns: (this.data.numTurns ?? 0) + 1,

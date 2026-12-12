@@ -58,6 +58,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (message.id === undefined || !message.method) return;
   const result = answer(message.method, message.params);
-  if (result === undefined) send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } });
+  if (result === undefined)
+    send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } });
   else send({ jsonrpc: '2.0', id: message.id, result });
 });

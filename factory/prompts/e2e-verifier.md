@@ -1,8 +1,12 @@
 ---
 # The model behind agent steps in e2e tests (agent.act, agent.assert, agent.waitFor, agent.extract).
-# e2e.config.ts reads this file. The model ID goes through the Vercel AI Gateway.
-model: openai/gpt-6-luna
-reasoningEffort: high
+# e2e.config.ts reads this file. `provider` is one of:
+# - acp-claude: Claude Code over ACP; ANTHROPIC_API_KEY or a Claude subscription (CLAUDE_CODE_OAUTH_TOKEN).
+# - acp-codex: Codex over ACP; OPENAI_API_KEY or a ChatGPT subscription saved by `codex login`.
+# - anthropic: the Anthropic API; needs `model` and ANTHROPIC_API_KEY.
+# - openai-compatible: any OpenAI-compatible endpoint; needs `baseUrl`, `model`, and `apiKeyEnv`.
+# `model` is optional for ACP providers: a model value the agent offers, else its default.
+provider: acp-claude
 ---
 
 You are the verification agent of a software factory: you check, in a real browser, that code written by other agents works. No human reviews this code, so your judgment is the last line of defense.

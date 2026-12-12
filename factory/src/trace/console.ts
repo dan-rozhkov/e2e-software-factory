@@ -15,7 +15,14 @@ function oneLine(text: string, max = 160): string {
 export function describeToolInput(input: unknown): string {
   if (typeof input !== 'object' || input === null) return input === undefined ? '' : String(input);
   const record = input as Record<string, unknown>;
-  const pick = record.command ?? record.file_path ?? record.path ?? record.pattern ?? record.url ?? record.query ?? record.description;
+  const pick =
+    record.command ??
+    record.file_path ??
+    record.path ??
+    record.pattern ??
+    record.url ??
+    record.query ??
+    record.description;
   if (typeof pick === 'string') return pick;
   if (Array.isArray(pick)) return pick.join(' ');
   return JSON.stringify(input);
@@ -28,7 +35,9 @@ export function printEntry(agent: string, entry: TranscriptEntry): void {
   const prefix = `${color}[${agent}]\x1b[0m`;
   switch (entry.kind) {
     case 'session':
-      console.log(`${prefix} \x1b[2msession ${entry.sessionId} on ${entry.agent ?? 'agent'} ${entry.model ?? ''}\x1b[0m`);
+      console.log(
+        `${prefix} \x1b[2msession ${entry.sessionId} on ${entry.agent ?? 'agent'} ${entry.model ?? ''}\x1b[0m`,
+      );
       break;
     case 'message':
       if (entry.text.trim()) console.log(`${prefix} ${oneLine(entry.text)}`);

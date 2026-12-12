@@ -7,7 +7,7 @@ import type {
   ToolCallContent,
 } from '@agentclientprotocol/sdk';
 import { AcpConnection } from './acp/connection.ts';
-import { lastJsonBlock, RESULT_SERVER, RESULT_TOOL, submittedArguments } from './acp/result.ts';
+import { lastJsonBlock, metaOf, RESULT_SERVER, RESULT_TOOL, submittedArguments } from './acp/result.ts';
 import { validate, type JsonSchema } from './acp/schema-check.ts';
 import type { FactoryConfig } from './config.ts';
 import { harnessEnv, harnessFiles, resolveHarness } from './harness.ts';
@@ -32,7 +32,19 @@ const RESULT_INSTRUCTIONS = `# Finishing
 
 End every turn by calling the \`${RESULT_TOOL}\` tool of the \`${RESULT_SERVER}\` MCP server with your whole result; its input schema is the result format. If it reports problems, fix them and call it again. If you cannot call tools, end your last message with the result as one \`\`\`json block instead.`;
 
-type ToolState = { title: string; kind?: string; status?: string; rawInput?: unknown; content?: ToolCallContent[]; meta?: unknown };
+/** Lowercase letters and digits only, for loose matching of model and effort names. */
+function plain(text: string | null | undefined): string {
+  return (text ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+type ToolState = {
+  title: string;
+  kind?: string;
+  status?: string;
+  rawInput?: unknown;
+  content?: ToolCallContent[];
+  meta?: Record<string, unknown>;
+};
 
 /**
  * One ACP agent process in a sandbox and the one session it holds. The implementer keeps its
@@ -104,17 +116,24 @@ export class AgentSession {
         mcpServers: [
           // A live session on the app: screenshots, recordings, and test lines.
           { name: 'e2e', command: 'pnpm', args: ['exec', 'e2e', 'mcp'], env: [] },
-          { name: RESULT_SERVER, command: 'node', args: [`${workspace.sandbox.toolsDir}/result-mcp.ts`, encodedSchema], env: [] },
+          {
+            name: RESULT_SERVER,
+            command: 'node',
+            args: [`${workspace.sandbox.toolsDir}/result-mcp.ts`, encodedSchema],
+            env: [],
+          },
         ],
-        ...(sessionCapabilities.systemPrompt ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text: system }] } } : {}),
+        ...(sessionCapabilities.systemPrompt
+          ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text: system }] } }
+          : {}),
       });
       session = new AgentSession({ id: created.sessionId, connection, agent, schemaKey: encodedSchema });
       session.stage = stage;
       session.systemInPrompt = sessionCapabilities.systemPrompt ? undefined : system;
       for (const update of pendingUpdates) session.observe(update);
-      const options = created.configOptions ?? [];
-      const model = await session.select(options, 'model', agent.model);
-      const effort = await session.select(options, 'effort', agent.effort);
+      const configOptions = created.configOptions ?? [];
+      const model = await session.select(configOptions, 'model', agent.model);
+      const effort = await session.select(configOptions, 'effort', agent.effort);
       stage.record({
         kind: 'session',
         sessionId: created.sessionId,
@@ -125,7 +144,10 @@ export class AgentSession {
       return session;
     } catch (error) {
       connection.close();
-      throw new AgentError(`${agent.name} could not start ${harness.command.join(' ')}: ${(error as Error).message}`, session?.id);
+      throw new AgentError(
+        `${agent.name} could not start ${harness.command.join(' ')}: ${(error as Error).message}`,
+        session?.id,
+      );
     }
   }
 
@@ -137,7 +159,11 @@ export class AgentSession {
    * whose value, name, or description mentions the wanted id. Fails when the agent offers the
    * option but not the value; warns when it has no such option at all.
    */
-  private async select(options: SessionConfigOption[], what: 'model' | 'effort', wanted: string | undefined): Promise<string | undefined> {
+  private async select(
+    options: SessionConfigOption[],
+    what: 'model' | 'effort',
+    wanted: string | undefined,
+  ): Promise<string | undefined> {
     if (!wanted) return undefined;
     const option = options.find((entry) =>
       what === 'model'
@@ -145,7 +171,10 @@ export class AgentSession {
         : entry.category === 'thought_level' || /effort|reasoning|thought/i.test(entry.id),
     );
     if (!option || option.type !== 'select') {
-      this.stage?.record({ kind: 'notice', text: `${this.harness} offers no ${what} option; ${wanted} is not applied` });
+      this.stage?.record({
+        kind: 'notice',
+        text: `${this.harness} offers no ${what} option; ${wanted} is not applied`,
+      });
       return undefined;
     }
     const values = option.options.flatMap((entry) => ('group' in entry ? entry.options : [entry])) as {
@@ -153,7 +182,6 @@ export class AgentSession {
       name?: string;
       description?: string | null;
     }[];
-    const plain = (text: string | null | undefined) => (text ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
     // `claude-opus-5-5` also matches an entry that says `Opus 5.5`.
     const targets = [plain(wanted), plain(wanted).replace(/^claude/, '')].filter(Boolean);
     const mentions = (entry: (typeof values)[number], target: string) =>
@@ -163,9 +191,15 @@ export class AgentSession {
       values.find((entry) => targets.includes(plain(entry.value))) ??
       targets.map((target) => values.find((entry) => mentions(entry, target))).find(Boolean);
     if (!match) {
-      throw new Error(`${this.harness} does not offer ${what} ${wanted}; it offers ${values.map((entry) => entry.value).join(', ')}`);
+      throw new Error(
+        `${this.harness} does not offer ${what} ${wanted}; it offers ${values.map((entry) => entry.value).join(', ')}`,
+      );
     }
-    await this.connection.request('session/set_config_option', { sessionId: this.id, configId: option.id, value: match.value });
+    await this.connection.request('session/set_config_option', {
+      sessionId: this.id,
+      configId: option.id,
+      value: match.value,
+    });
     return match.value;
   }
 
@@ -196,7 +230,7 @@ export class AgentSession {
           status: update.status ?? previous?.status,
           rawInput: update.rawInput ?? previous?.rawInput,
           content: update.content ?? previous?.content,
-          meta: (update as { _meta?: unknown })._meta ?? previous?.meta,
+          meta: Object.keys(metaOf(update)).length > 0 ? metaOf(update) : previous?.meta,
         };
         this.tools.set(update.toolCallId, state);
         if (state.status === 'completed' || state.status === 'failed') {
@@ -213,7 +247,11 @@ export class AgentSession {
             input: state.rawInput,
             ...(state.content ? { output: toolOutput(state.content) } : {}),
           });
-          const args = submittedArguments({ rawInput: state.rawInput, title: state.title, _meta: state.meta });
+          const args = submittedArguments({
+            rawInput: state.rawInput,
+            title: state.title,
+            meta: state.meta,
+          });
           if (args !== undefined) this.submitted.push(args);
         }
         break;
@@ -281,7 +319,7 @@ export class AgentSession {
       this.submitted = [];
       const turn = await this.prompt(request);
       if (turn.stopReason === 'refusal') throw new AgentError(`${this.agent.name} refused the task`, this.id);
-      const candidates = [...this.submitted].reverse();
+      const candidates = this.submitted.toReversed();
       const block = lastJsonBlock(turn.text);
       if (block !== undefined) candidates.push(block);
       for (const candidate of candidates) {
@@ -304,13 +342,23 @@ export class AgentSession {
 }
 
 /** Answers a permission request: a read-only agent may not edit, delete, or move files. */
-function permissionAnswer(agent: AgentPrompt, request: RequestPermissionRequest, record: (entry: TranscriptEntry) => void): unknown {
+function permissionAnswer(
+  agent: AgentPrompt,
+  request: RequestPermissionRequest,
+  record: (entry: TranscriptEntry) => void,
+): unknown {
   const kind = request.toolCall.kind ?? undefined;
   const refuse = agent.readOnly === true && kind !== undefined && EDIT_KINDS.has(kind);
   const order = refuse ? ['reject_once', 'reject_always'] : ['allow_always', 'allow_once'];
   const option = order.map((wanted) => request.options.find((entry) => entry.kind === wanted)).find(Boolean);
-  record({ kind: 'permission', title: request.toolCall.title ?? kind ?? 'tool', outcome: refuse ? 'refused (read-only)' : 'allowed' });
-  return option ? { outcome: { outcome: 'selected', optionId: option.optionId } } : { outcome: { outcome: 'cancelled' } };
+  record({
+    kind: 'permission',
+    title: request.toolCall.title ?? kind ?? 'tool',
+    outcome: refuse ? 'refused (read-only)' : 'allowed',
+  });
+  return option
+    ? { outcome: { outcome: 'selected', optionId: option.optionId } }
+    : { outcome: { outcome: 'cancelled' } };
 }
 
 function fallbackPermissions(agent: AgentPrompt): { answerPermission(request: RequestPermissionRequest): unknown } {
@@ -319,7 +367,8 @@ function fallbackPermissions(agent: AgentPrompt): { answerPermission(request: Re
 
 function toolOutput(content: ToolCallContent[]): unknown {
   return content.map((entry) => {
-    if (entry.type === 'content') return entry.content.type === 'text' ? { type: 'text', text: entry.content.text } : entry.content;
+    if (entry.type === 'content')
+      return entry.content.type === 'text' ? { type: 'text', text: entry.content.text } : entry.content;
     if (entry.type === 'diff') return { type: 'text', text: `diff ${entry.path}` };
     return entry;
   });

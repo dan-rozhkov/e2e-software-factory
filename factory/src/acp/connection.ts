@@ -41,7 +41,7 @@ export class AcpConnection {
     createInterface({ input: process.stdout }).on('line', (line) => this.receive(line, handlers));
     void process.exited.then((code) => {
       const last = this.stderr.trim().split('\n').slice(-5).join('\n');
-      this.fail(new Error(`The agent exited with code ${code}${last ? `:\n${last}` : ''}`));
+      return this.fail(new Error(`The agent exited with code ${code}${last ? `:\n${last}` : ''}`));
     });
   }
 

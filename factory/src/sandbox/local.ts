@@ -50,7 +50,11 @@ export class LocalSandbox implements Sandbox {
   spawn(argv: string[], options: { cwd: string; env: Record<string, string> }): SandboxProcess {
     const [executable, ...args] = argv;
     if (!executable) throw new Error('Nothing to spawn');
-    const child = spawn(executable, args, { cwd: options.cwd, env: this.env(options.env), stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(executable, args, {
+      cwd: options.cwd,
+      env: this.env(options.env),
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
     return wrapChild(child);
   }
 

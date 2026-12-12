@@ -56,7 +56,8 @@ export function validate(schema: JsonSchema, value: unknown, path = '$'): string
     if (schema.minItems !== undefined && value.length < schema.minItems) {
       errors.push(`${path} needs at least ${schema.minItems} items`);
     }
-    if (schema.items) value.forEach((item, index) => errors.push(...validate(schema.items!, item, `${path}[${index}]`)));
+    if (schema.items)
+      value.forEach((item, index) => errors.push(...validate(schema.items!, item, `${path}[${index}]`)));
   }
   return errors;
 }

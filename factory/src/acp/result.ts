@@ -22,7 +22,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * `_meta.claudeCode.toolName` and gives the arguments as `rawInput`; Codex wraps them as
  * `{ server, tool, arguments }`; others put the tool name in the title.
  */
-export function submittedArguments(call: Partial<ToolCallUpdate> & { _meta?: unknown }): unknown {
+/** ACP's extension field `_meta`, which adapters fill with what the protocol has no field for. */
+export function metaOf(value: unknown): Record<string, unknown> {
+  // oxlint-disable-next-line no-underscore-dangle
+  const meta = isRecord(value) ? value._meta : undefined;
+  return isRecord(meta) ? meta : {};
+}
+
+export function submittedArguments(call: Partial<ToolCallUpdate> & { meta?: Record<string, unknown> }): unknown {
   const raw = call.rawInput;
   if (isRecord(raw)) {
     const server = pick(raw, WRAPPED_SERVER);
@@ -32,13 +39,17 @@ export function submittedArguments(call: Partial<ToolCallUpdate> & { _meta?: unk
       return typeof args === 'string' ? safeParse(args) : args;
     }
   }
-  const meta = isRecord(call._meta) ? call._meta : {};
+  const meta = call.meta ?? {};
   const claude = isRecord(meta.claudeCode) ? meta.claudeCode : {};
   const toolName = typeof claude.toolName === 'string' ? claude.toolName : '';
   const title = call.title ?? '';
   const named =
     toolName === `mcp__${RESULT_SERVER}__${RESULT_TOOL}` ||
-    (!toolName && (title === RESULT_TOOL || title.endsWith(`_${RESULT_TOOL}`) || title.endsWith(`__${RESULT_TOOL}`) || title.includes(`${RESULT_SERVER}/${RESULT_TOOL}`)));
+    (!toolName &&
+      (title === RESULT_TOOL ||
+        title.endsWith(`_${RESULT_TOOL}`) ||
+        title.endsWith(`__${RESULT_TOOL}`) ||
+        title.includes(`${RESULT_SERVER}/${RESULT_TOOL}`)));
   if (!named) return undefined;
   return typeof raw === 'string' ? safeParse(raw) : raw;
 }

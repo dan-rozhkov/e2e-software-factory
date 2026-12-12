@@ -43,7 +43,11 @@ const test = base.extend<{ run: Run }>({
     const workspace = new Workspace(sandbox, config, 'local/test', '');
     mkdirSync(workspace.repoDir, { recursive: true });
     const trace = new RunTrace(
-      { id: `acp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, repo: 'local/test', issue: { number: 1, title: 't', url: '' } },
+      {
+        id: `acp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        repo: 'local/test',
+        issue: { number: 1, title: 't', url: '' },
+      },
       new Telemetry(),
     );
     const sessions: AgentSession[] = [];
@@ -81,7 +85,10 @@ async function failure(promise: Promise<unknown>): Promise<string> {
 
 test.describe('ACP runner', { tags: ['factory'] }, () => {
   test('returns the arguments of the submit_result call', async ({ run }) => {
-    const { output } = await run<{ ok: boolean }>({ script: [[{ text: 'Working' }, { submit: { ok: true } }]], schema: okSchema });
+    const { output } = await run<{ ok: boolean }>({
+      script: [[{ text: 'Working' }, { submit: { ok: true } }]],
+      schema: okSchema,
+    });
 
     expect(output).toEqual({ ok: true });
   });
@@ -111,14 +118,19 @@ test.describe('ACP runner', { tags: ['factory'] }, () => {
   });
 
   test('fails after the second turn without a result, naming the schema problem', async ({ run }) => {
-    const message = await failure(run({ script: [[{ text: 'no result' }], [{ submit: { ok: 'still no' } }]], schema: okSchema }));
+    const message = await failure(
+      run({ script: [[{ text: 'no result' }], [{ submit: { ok: 'still no' } }]], schema: okSchema }),
+    );
 
     expect(message).toContain('no valid result');
     expect(message).toContain('$.ok must be boolean');
   });
 
   test('refuses edit permissions for a read-only agent', async ({ run }) => {
-    const { output } = await run<{ outcome: string }>({ script: [[{ edit: 'src/main.ts' }]], agent: { readOnly: true } });
+    const { output } = await run<{ outcome: string }>({
+      script: [[{ edit: 'src/main.ts' }]],
+      agent: { readOnly: true },
+    });
 
     expect(output.outcome).toBe('reject_once');
   });

@@ -40,7 +40,15 @@ function update(sessionUpdate: Record<string, unknown>): void {
 
 function submit(rawInput: unknown, meta: Record<string, unknown>): void {
   const toolCallId = `call-${nextId++}`;
-  update({ sessionUpdate: 'tool_call', toolCallId, title: 'submit_result', kind: 'other', status: 'pending', rawInput, _meta: meta });
+  update({
+    sessionUpdate: 'tool_call',
+    toolCallId,
+    title: 'submit_result',
+    kind: 'other',
+    status: 'pending',
+    rawInput,
+    _meta: meta,
+  });
   update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' });
 }
 
@@ -54,7 +62,8 @@ function ask(method: string, params: unknown): Promise<unknown> {
 
 async function play(actions: Action[], text: string): Promise<string> {
   for (const action of actions) {
-    if (action.text !== undefined) update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: action.text } });
+    if (action.text !== undefined)
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: action.text } });
     if (action.submit !== undefined) submit(action.submit, claudeMeta);
     if (action.submitCodex !== undefined) {
       submit({ server: 'factory', tool: 'submit_result', arguments: action.submitCodex }, { is_mcp_tool_call: true });
@@ -96,7 +105,10 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
     case 'initialize':
       return {
         protocolVersion: 1,
-        agentCapabilities: { mcpCapabilities: { http: false }, sessionCapabilities: { systemPrompt: { mode: { append: {} } } } },
+        agentCapabilities: {
+          mcpCapabilities: { http: false },
+          sessionCapabilities: { systemPrompt: { mode: { append: {} } } },
+        },
         agentInfo: { name: 'fake-agent', version: '1' },
       };
     case 'session/new': {
@@ -145,7 +157,12 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
 
 createInterface({ input: process.stdin }).on('line', (line) => {
   if (!line.trim()) return;
-  const message = JSON.parse(line) as { id?: number; method?: string; params?: Record<string, unknown>; result?: unknown };
+  const message = JSON.parse(line) as {
+    id?: number;
+    method?: string;
+    params?: Record<string, unknown>;
+    result?: unknown;
+  };
   if (message.method === 'session/cancel') {
     cancel?.();
     return;
@@ -154,7 +171,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     const id = message.id;
     handle(message.method, message.params ?? {}).then(
       (result) => send({ jsonrpc: '2.0', id, result }),
-      (error: Error & { code?: number }) => send({ jsonrpc: '2.0', id, error: { code: error.code ?? -32603, message: error.message } }),
+      (error: Error & { code?: number }) =>
+        send({ jsonrpc: '2.0', id, error: { code: error.code ?? -32603, message: error.message } }),
     );
   } else if (message.id !== undefined) {
     waiting.get(message.id)?.(message.result);

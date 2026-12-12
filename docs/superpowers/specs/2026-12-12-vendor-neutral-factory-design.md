@@ -54,8 +54,8 @@
 interface Sandbox {
   readonly id: string;
   readonly repoDir: string;
-  readonly appUrl: string;            // URL приложения для браузера e2e
-  exec(cmd: string, opts?): Promise<ExecResult>;      // без throw на ненулевом коде
+  readonly appUrl: string; // URL приложения для браузера e2e
+  exec(cmd: string, opts?): Promise<ExecResult>; // без throw на ненулевом коде
   spawn(argv: string[], opts: { cwd; env }): SandboxProcess; // stdin/stdout/stderr-потоки, kill, exit
   readFile(path): Promise<Uint8Array>;
   writeFile(path, bytes): Promise<void>;
@@ -134,11 +134,11 @@ harnesses: {
 Frontmatter роли (`factory/prompts/<role>/system.md`):
 
 ```yaml
-harness: claude          # ключ из harnesses
-model: claude-opus-5-5   # передаётся рантайму как есть; формат id задаёт рантайм
-effort: medium           # необязательно
+harness: claude # ключ из harnesses
+model: claude-opus-5-5 # передаётся рантайму как есть; формат id задаёт рантайм
+effort: medium # необязательно
 timeoutMs: 3600000
-readOnly: true           # для planner
+readOnly: true # для planner
 ```
 
 `providerOptions`, `maxBudgetUsd`, `maxTurns` и `disallowedTools` удаляются. `isGatewayModel` удаляется.

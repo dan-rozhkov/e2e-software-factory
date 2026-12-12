@@ -85,7 +85,8 @@ export class DockerSandbox implements Sandbox {
 }
 
 function hint(stderr: string): string {
-  if (/Unable to find image|pull access denied|No such image/i.test(stderr)) return '\nBuild it with `pnpm factory template`.';
+  if (/Unable to find image|pull access denied|No such image/i.test(stderr))
+    return '\nBuild it with `pnpm factory template`.';
   if (/Cannot connect to the Docker daemon/i.test(stderr)) return '\nStart Docker and try again.';
   return '';
 }

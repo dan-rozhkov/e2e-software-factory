@@ -33,6 +33,7 @@
 **Files:** Create `factory/src/sandbox/types.ts`, `factory/src/sandbox/docker.ts`, `factory/src/sandbox/local.ts`, `factory/src/sandbox/index.ts`, `factory/src/workspace.ts`; delete `factory/src/sandbox.ts`; modify `factory/src/config.ts`.
 
 **Interfaces — Produces:**
+
 - `interface Sandbox { id; home: string; exec(cmd, {cwd?, env?, timeoutMs?}): Promise<ExecResult>; spawn(argv: string[], {cwd, env}): ChildLike; readFile(path): Promise<Uint8Array>; writeFile(path, bytes): Promise<void>; kill(): Promise<void> }` where `ChildLike = { stdin: Writable; stdout: Readable; stderr: Readable; kill(): void; exited: Promise<number> }`.
 - `createSandbox(config: FactoryConfig, labels: Record<string,string>): Promise<Sandbox>`.
 - `class Workspace` (same public API as today minus `sandbox`/`trafficToken`/`refreshTimeout`): `static create({config, repo, githubToken, metadata})`, `static fromSandbox(sandbox, config, repo, githubToken)`, `id`, `repoDir`, `appUrl` (`http://localhost:${appPort}`), `exec`, `execOrThrow`, `gitRemote`, `clone`, `download`, `readFile`, `writeFile`, `spawn`, `kill`; `shellQuote`, `tail` exported.
@@ -49,6 +50,7 @@
 **Files:** Create `factory/src/harness.ts`; modify `factory/src/prompts.ts`, `factory.config.ts`, `factory/prompts/*/system.md` frontmatter.
 
 **Interfaces — Produces:**
+
 - `type Harness = { command: string[]; install?: string; env?: string[]; files?: { from: string; to: string; optional?: boolean }[] }`.
 - `AgentSettings = { harness: string; model?: string; effort?: string; timeoutMs?: number; readOnly?: boolean }`.
 - `harnessEnv(harness: Harness, source = process.env): Record<string,string>` — names and `PREFIX_*` patterns, minus `NEVER_FORWARD = ['GITHUB_TOKEN','FACTORY_GITHUB_TOKEN','GH_TOKEN']`.
@@ -63,6 +65,7 @@
 **Files:** Create `factory/src/acp/client.ts`, `factory/src/acp/result.ts`, `factory/src/result-mcp.ts`, `tests/fixtures/fake-acp-agent.ts`; rewrite `factory/src/agent.ts`; modify `factory/src/trace/recorder.ts`, `factory/src/trace/console.ts`, `factory/src/trace/viewer.ts` (transcript entries become `{ at, update }` ACP updates).
 
 **Interfaces — Produces:**
+
 - `runAgent<T>({ agent: AgentPrompt; task; workspace; config; stage; schema; session?: AgentSession; extraEnv?: Record<string,string> }): Promise<AgentRun<T>>`, `AgentRun<T> = { sessionId; output: T; session: AgentSession }`; `AgentSession.close()`.
 - `extractResult(update): unknown | undefined` in `acp/result.ts` — accepts `rawInput` that is the arguments object, or `{server|serverName, tool|toolName, arguments|args|input}` with tool `submit_result`, or Claude `_meta.claudeCode.toolName === 'mcp__factory-result__submit_result'`; `parseJsonBlock(text)` fallback for last ```json block.
 - `validate(schema, value): string[]` — minimal JSON-schema check (type/required/properties/enum/items/additionalProperties) shared by host and `result-mcp.ts`.

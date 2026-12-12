@@ -1,6 +1,7 @@
 import { test, expect } from 'e2e';
 import { harnessEnv, resolveHarness } from '../factory/src/harness.ts';
 import { loadAgentPrompt } from '../factory/src/prompts.ts';
+import { verifierEnv, verifierSettings } from '../factory/src/verifier.ts';
 import factoryConfig from '../factory.config.ts';
 
 test.describe('harness env', { tags: ['factory'] }, () => {
@@ -16,20 +17,20 @@ test.describe('harness env', { tags: ['factory'] }, () => {
   };
 
   test('forwards only the listed names that are set', () => {
-    const env = harnessEnv({ command: ['x'], env: ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'MISSING'] }, source);
+    const env = harnessEnv({ env: ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'MISSING'] }, source);
 
     expect(env).toEqual({ ANTHROPIC_API_KEY: 'sk-ant', CLAUDE_CODE_OAUTH_TOKEN: 'oauth' });
   });
 
   test('forwards every variable a PREFIX_* pattern matches', () => {
-    const env = harnessEnv({ command: ['x'], env: ['OPENCODE_*'] }, source);
+    const env = harnessEnv({ env: ['OPENCODE_*'] }, source);
 
     expect(env).toEqual({ OPENCODE_MODEL: 'x', OPENCODE_CONFIG: 'y' });
   });
 
   test('never forwards GitHub tokens, even when listed or matched by a pattern', () => {
-    const listed = harnessEnv({ command: ['x'], env: ['GITHUB_TOKEN', 'FACTORY_GITHUB_TOKEN', 'GH_TOKEN'] }, source);
-    const matched = harnessEnv({ command: ['x'], env: ['G*', 'FACTORY_*', '*'] }, source);
+    const listed = harnessEnv({ env: ['GITHUB_TOKEN', 'FACTORY_GITHUB_TOKEN', 'GH_TOKEN'] }, source);
+    const matched = harnessEnv({ env: ['G*', 'FACTORY_*', '*'] }, source);
 
     expect(listed).toEqual({});
     expect(Object.keys(matched)).not.toContain('GITHUB_TOKEN');
@@ -59,12 +60,57 @@ test.describe('agent settings', { tags: ['factory'] }, () => {
   test('a role naming an unknown harness fails with the names it could use', () => {
     let message = 'no error';
     try {
-      resolveHarness(factoryConfig, { harness: 'nope', name: 'planner', system: '' });
+      resolveHarness(factoryConfig, { harness: 'nope', name: 'planner' });
     } catch (error) {
       message = (error as Error).message;
     }
 
     expect(message).toContain('nope');
     expect(message).toContain('claude, codex, opencode');
+  });
+});
+
+test.describe('e2e verifier', { tags: ['factory'] }, () => {
+  const source = {
+    ANTHROPIC_API_KEY: 'sk-ant',
+    CLAUDE_CODE_OAUTH_TOKEN: 'oauth',
+    OPENAI_API_KEY: 'sk-openai',
+    MY_PROVIDER_KEY: 'sk-mine',
+    GITHUB_TOKEN: 'ghp',
+  };
+
+  test('runs on Claude Code over ACP by default, so a Claude subscription is enough', () => {
+    expect(verifierSettings().provider).toBe('acp-claude');
+  });
+
+  test('acp-claude gets the Claude key or subscription token and nothing else', () => {
+    expect(verifierEnv({ provider: 'acp-claude' }, source)).toEqual({
+      ANTHROPIC_API_KEY: 'sk-ant',
+      CLAUDE_CODE_OAUTH_TOKEN: 'oauth',
+    });
+  });
+
+  test('acp-codex gets the OpenAI key', () => {
+    expect(verifierEnv({ provider: 'acp-codex' }, source)).toEqual({ OPENAI_API_KEY: 'sk-openai' });
+  });
+
+  test('openai-compatible gets only the variable its apiKeyEnv names', () => {
+    const env = verifierEnv(
+      { provider: 'openai-compatible', baseUrl: 'https://llm.example/v1', apiKeyEnv: 'MY_PROVIDER_KEY', model: 'm' },
+      source,
+    );
+
+    expect(env).toEqual({ MY_PROVIDER_KEY: 'sk-mine' });
+  });
+
+  test('openai-compatible without baseUrl or model fails by name', () => {
+    let message = 'no error';
+    try {
+      verifierSettings({ provider: 'openai-compatible' });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+
+    expect(message).toContain('baseUrl');
   });
 });
