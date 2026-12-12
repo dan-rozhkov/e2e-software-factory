@@ -74,7 +74,7 @@ factory/prompts/
 
 - `system.md` is the agent's system prompt, appended to its runtime's own. Its frontmatter sets `harness`, `model`, `effort`, `timeoutMs`, and `readOnly` (edit permissions are refused, and anything left in the working tree is discarded).
 - The other files are the task the agent receives. `{{issue.title}}`-style placeholders are filled in at run time; an unknown placeholder fails the run instead of sending an empty string.
-- [`e2e-verifier.md`](factory/prompts/e2e-verifier.md) is the system prompt of the agent inside e2e tests, and its frontmatter picks the provider: `acp-claude` (default), `acp-codex`, `anthropic`, or `openai-compatible` with `baseUrl`, `model`, and `apiKeyEnv`. [`e2e.config.ts`](e2e.config.ts) reads it.
+- [`e2e-verifier.md`](factory/prompts/e2e-verifier.md) is the system prompt of the agent inside e2e tests, and its frontmatter picks the provider: `acp-claude` (default), `acp-codex`, `anthropic`, or `openai-compatible` with `baseUrl`, `model`, and `apiKeyEnv`. `E2E_VERIFIER_PROVIDER` (and `E2E_VERIFIER_MODEL`) override the provider for one machine or job: CI runs the verifier on `acp-codex`, signed in with the `CODEX_AUTH_JSON` secret (the `~/.codex/auth.json` that `codex login` saves) or `OPENAI_API_KEY`. [`e2e.config.ts`](e2e.config.ts) reads it.
 
 Pipeline settings (labels, sandbox driver and image, harnesses, checks, retry limits) live in [`factory.config.ts`](factory.config.ts).
 

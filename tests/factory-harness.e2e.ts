@@ -88,6 +88,21 @@ test.describe('agent settings', { tags: ['factory'] }, () => {
 });
 
 test.describe('e2e verifier', { tags: ['factory'] }, () => {
+  test('E2E_VERIFIER_PROVIDER picks another provider without editing the prompt, as CI does', () => {
+    expect(verifierSettings(undefined, { E2E_VERIFIER_PROVIDER: 'acp-codex' }).provider).toBe('acp-codex');
+    expect(verifierSettings(undefined, {}).provider).toBe('acp-claude');
+    expect(
+      verifierSettings(undefined, { E2E_VERIFIER_PROVIDER: 'acp-codex', E2E_VERIFIER_MODEL: 'gpt-6.2-sol' }).model,
+    ).toBe('gpt-6.2-sol');
+    let message = '';
+    try {
+      verifierSettings(undefined, { E2E_VERIFIER_PROVIDER: 'gpt' });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain('acp-codex');
+  });
+
   const source = {
     ANTHROPIC_API_KEY: 'sk-ant',
     CLAUDE_CODE_OAUTH_TOKEN: 'oauth',
