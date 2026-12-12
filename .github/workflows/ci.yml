@@ -31,6 +31,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      # A change to top-level Markdown or docs/ alone runs only the tests without agent steps
+      # (tags docs and factory): the app's tests would spend the model's limit for nothing.
+      # Prompts (factory/prompts, .agents) count as code: they change what agents do.
+      - name: Find what changed
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          files=$(git diff --name-only "$BASE" HEAD 2>/dev/null || echo unknown)
+          printf 'Changed:\n%s\n' "$files"
+          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^([^/]+\.md|docs/.+)$'; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -41,6 +58,7 @@ jobs:
       # The e2e verifier runs on Codex, signed in with a ChatGPT subscription: the secret
       # CODEX_AUTH_JSON holds the ~/.codex/auth.json that `codex login` saves. OPENAI_API_KEY works too.
       - name: Sign Codex in
+        if: steps.changes.outputs.docs_only != 'true'
         env:
           CODEX_AUTH_JSON: ${{ secrets.CODEX_AUTH_JSON }}
         run: |
@@ -49,7 +67,10 @@ jobs:
             printf '%s' "$CODEX_AUTH_JSON" > ~/.codex/auth.json
             chmod 600 ~/.codex/auth.json
           fi
-      - run: pnpm test:e2e
+      # Agent steps replay from the committed .e2e/cache without a model call; a step whose
+      # screen changed runs live and falls back to the verifier.
+      - name: Run the e2e tests
+        run: pnpm test:e2e ${{ steps.changes.outputs.docs_only == 'true' && '--tag docs,factory' || '' }}
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       - name: Remove the Codex login

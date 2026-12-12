@@ -31,6 +31,7 @@ Every change must pass `pnpm check` and `pnpm test:e2e`.
 End-to-end tests use e2e; read .agents/skills/e2e/SKILL.md before writing or running one.
 
 - Agent steps run on the e2e verifier: its provider (Codex over ACP by default) and system prompt are in `factory/prompts/e2e-verifier.md`, which `e2e.config.ts` reads.
+- `.e2e/cache/` is committed: an `agent.act` step a later check verified replays from it without a model call, in CI too. Commit the entries your tests record; delete an entry only for a test or goal you removed.
 - The config starts the dev server itself. In the factory, Chromium runs in the same sandbox as the app and reaches it through `APP_URL`.
 
 ## Conventions

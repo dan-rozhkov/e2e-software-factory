@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "trace-1",
+  "createdAt": "2026-12-12T15:40:28.116Z",
+  "payload": {
+    "actions": [
+      {
+        "name": "type",
+        "summary": "type \"Book the venue\" into textbox \"New todo\"",
+        "target": {
+          "role": "textbox",
+          "name": "New todo",
+          "placeholder": "What needs doing?"
+        },
+        "value": "Book the venue"
+      },
+      {
+        "name": "tap",
+        "summary": "tap button \"Add\"",
+        "target": {
+          "role": "button",
+          "name": "Add"
+        }
+      }
+    ],
+    "executor": {
+      "name": "claude-code",
+      "version": "1"
+    },
+    "recordedFor": {
+      "testId": "tests/todos.e2e.ts::todos::deletes%20a%20todo",
+      "targetId": "web",
+      "instructionDigest": "cbd7db4496bcf73855f2422df0394721c4078d4b997117823a554f13c9fb1e03",
+      "paramsDigest": "d6134d3f9ae575c82c1d852bb2d721877524077863b47b35e9d14c31b2c6fdc7",
+      "callIndex": 0,
+      "agent": "default"
+    },
+    "summary": "Added todo \"Book the venue\"; it appears in the Todos list (unchecked checkbox, Delete button) and status shows \"1 remaining\". Input cleared.",
+    "startPath": "/",
+    "endPath": "/",
+    "endAnchors": [
+      {
+        "role": "status",
+        "name": "Remaining",
+        "text": "1 remaining"
+      },
+      {
+        "role": "checkbox",
+        "name": "Book the venue"
+      },
+      {
+        "text": "Book the venue"
+      },
+      {
+        "role": "button",
+        "name": "Delete Book the venue",
+        "text": "Delete"
+      },
+      {
+        "role": "list",
+        "name": "Todos"
+      },
+      {
+        "role": "listitem",
+        "name": "Book the venue Delete Book the venue"
+      }
+    ],
+    "goneAnchors": [
+      {
+        "role": "status",
+        "name": "Nothing to do yet."
+      }
+    ],
+    "endWaitMs": 12928,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "9554486538ea5a2fa5251e3b8eef264a33e0c6388af52e09f39fdeac217f2066",
+      "platform": "web",
+      "engineName": "web",
+      "engineSpiVersion": 1,
+      "appIdentity": "9edf70e2569a374a4af43fd6b2c8b082635cfaf6a385ea101092f148d5894ee3",
+      "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}
