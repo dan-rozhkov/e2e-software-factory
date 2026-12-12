@@ -55,10 +55,7 @@ switch (command) {
     serveTraces(RUNS_DIR, Number(values.port));
     break;
   case 'template':
-    execFileSync('node', ['factory/template/build.ts', ...(argument ? [argument] : [])], {
-      cwd: ROOT,
-      stdio: 'inherit',
-    });
+    buildImage();
     break;
   case 'doctor':
     await doctor();
@@ -69,6 +66,20 @@ switch (command) {
   default:
     console.log(HELP);
     process.exitCode = 1;
+}
+
+/** Builds the sandbox image with every harness from the config installed. */
+function buildImage(): void {
+  const installs = Object.values(config.harnesses)
+    .map((harness) => harness.install)
+    .filter(Boolean)
+    .join(' && ');
+  console.log(`Building ${config.sandbox.image} with ${Object.keys(config.harnesses).join(', ')}`);
+  execFileSync(
+    'docker',
+    ['build', '-t', config.sandbox.image, '--build-arg', `HARNESS_INSTALL=${installs}`, '-f', 'factory/template/Dockerfile', '.'],
+    { cwd: ROOT, stdio: 'inherit' },
+  );
 }
 
 function github(): GitHub {
