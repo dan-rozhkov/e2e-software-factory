@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test, expect } from 'e2e';
 import { harnessEnv, resolveHarness, signIn } from '../factory/src/harness.ts';
 import { loadAgentPrompt } from '../factory/src/prompts.ts';
@@ -176,5 +177,17 @@ test.describe('doctor sign-in', { tags: ['factory'] }, () => {
 
   test('on the local driver, falls back to the login of the runtime on this machine', () => {
     expect(signIn(claude, 'local', {})).toContain('your own login');
+  });
+});
+
+const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+
+test.describe('telemetry', { tags: ['factory'] }, () => {
+  test('every place the factory runs e2e turns its usage telemetry off', () => {
+    expect(read('factory/template/Dockerfile')).toMatch(/^ENV E2E_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1$/m);
+    expect(read('factory/src/agent.ts')).toContain("E2E_TELEMETRY_DISABLED: '1'");
+    for (const workflow of ['.github/workflows/ci.yml', '.github/workflows/factory.yml']) {
+      expect(read(workflow)).toMatch(/^env:\n {2}E2E_TELEMETRY_DISABLED: '1'\n {2}DO_NOT_TRACK: '1'$/m);
+    }
   });
 });

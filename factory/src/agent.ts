@@ -518,6 +518,9 @@ export async function runAgent<T>(options: {
         APP_PORT: String(workspace.appPort),
         IS_SANDBOX: '1',
         DISABLE_AUTOUPDATER: '1',
+        // e2e sends anonymous usage telemetry by default: off wherever the factory runs it.
+        E2E_TELEMETRY_DISABLED: '1',
+        DO_NOT_TRACK: '1',
         ...(agent.harness === 'claude'
           ? stage.run.telemetry.claudeEnv(stage.span, {
               'factory.run_id': stage.run.data.id,

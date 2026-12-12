@@ -21,6 +21,11 @@ permissions:
   checks: read
   statuses: read
 
+# e2e sends anonymous usage telemetry by default; keep it off on the runner.
+env:
+  E2E_TELEMETRY_DISABLED: '1'
+  DO_NOT_TRACK: '1'
+
 jobs:
   factory:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'factory'
