@@ -169,6 +169,17 @@ test.describe('ACP runner', { tags: ['factory'] }, () => {
     expect(output.effort).toBe('high');
   });
 
+  test('selects an effort the harness offers only once the model is chosen, as Codex does', async ({ run }) => {
+    const { output } = await run<Record<string, unknown>>({
+      script: [[{ echo: true }]],
+      agent: { model: 'sonnet', effort: 'medium' },
+      env: { FAKE_ACP_EFFORT_AFTER_MODEL: '1' },
+    });
+
+    expect(output.model).toBe('sonnet');
+    expect(output.effort).toBe('medium');
+  });
+
   test('fails when the harness does not offer the model, listing what it offers', async ({ run }) => {
     const message = await failure(run({ script: [[{ echo: true }]], agent: { model: 'gpt-9' } }));
 

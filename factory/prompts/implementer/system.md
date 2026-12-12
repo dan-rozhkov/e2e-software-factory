@@ -1,7 +1,7 @@
 ---
 # `harness` names an ACP agent in factory.config.ts (claude, codex, opencode, ...); `model` is one it offers.
-harness: claude
-model: claude-opus-5-5
+harness: codex
+model: gpt-6.2-sol
 effort: medium
 timeoutMs: 5400000
 ---

@@ -157,9 +157,10 @@ export class AgentSession {
       session.stage = stage;
       session.systemInPrompt = sessionCapabilities.systemPrompt ? undefined : system;
       for (const update of pendingUpdates) session.observe(update);
-      const configOptions = created.configOptions ?? [];
-      const model = await session.select(configOptions, 'model', agent.model);
-      const effort = await session.select(configOptions, 'effort', agent.effort);
+      // Choosing a value can change what else is offered: codex-acp lists its effort only once the model is set.
+      let configOptions = created.configOptions ?? [];
+      const model = await session.select(configOptions, 'model', agent.model, (next) => (configOptions = next));
+      const effort = await session.select(configOptions, 'effort', agent.effort, (next) => (configOptions = next));
       const mode = await session.selectMode(configOptions);
       stage.record({
         kind: 'session',
@@ -191,6 +192,7 @@ export class AgentSession {
     options: SessionConfigOption[],
     what: 'model' | 'effort',
     wanted: string | undefined,
+    onOptions: (options: SessionConfigOption[]) => void = () => undefined,
   ): Promise<string | undefined> {
     if (!wanted) return undefined;
     const option = options.find((entry) =>
@@ -227,11 +229,12 @@ export class AgentSession {
         `${this.harness} does not offer ${what} ${wanted}; it offers ${values.map((entry) => entry.value).join(', ')}`,
       );
     }
-    await this.connection.request('session/set_config_option', {
+    const answer = (await this.connection.request('session/set_config_option', {
       sessionId: this.id,
       configId: option.id,
       value: match.value,
-    });
+    })) as { configOptions?: SessionConfigOption[] } | undefined;
+    if (answer?.configOptions?.length) onOptions(answer.configOptions);
     return match.value;
   }
 

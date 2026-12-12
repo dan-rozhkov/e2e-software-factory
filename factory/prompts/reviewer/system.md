@@ -1,8 +1,8 @@
 ---
 # `harness` names an ACP agent in factory.config.ts (claude, codex, opencode, ...); `model` is one it offers.
-# A reviewer on a different harness or model than the implementer catches more of its blind spots.
-harness: claude
-model: claude-opus-5-5
+# A reviewer on a different harness or model than the implementer catches more of its blind spots: gpt-6.2-astra here, gpt-6.2-sol there.
+harness: codex
+model: gpt-6.2-astra
 effort: high
 timeoutMs: 3600000
 ---

@@ -12,6 +12,8 @@
  * - `{ "call": {...} }`: a completed tool call with this raw input and no adapter metadata
  *
  * FAKE_ACP_HANG=initialize makes the agent never answer `initialize`.
+ * FAKE_ACP_EFFORT_AFTER_MODEL=1 offers the effort option (as `reasoning_effort`) only in the
+ * answer to choosing a model, the way codex-acp does.
  */
 import { createInterface } from 'node:readline';
 
@@ -134,49 +136,14 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
       system = prompt?.content?.map((block) => block.text).join('\n') ?? null;
       return {
         sessionId: 'fake-session',
-        configOptions: [
-          {
-            id: 'model',
-            name: 'Model',
-            category: 'model',
-            type: 'select',
-            currentValue: 'default',
-            options: [
-              // As claude-agent-acp lists them: the default names the model it stands for.
-              { value: 'default', name: 'Default (recommended)', description: 'Opus 5.5' },
-              { value: 'opus', name: 'Opus 5.5', description: 'For complex work and everyday tasks' },
-              { value: 'sonnet', name: 'Sonnet 5.5', description: 'Most efficient for simpler tasks' },
-            ],
-          },
-          {
-            id: 'effort',
-            name: 'Effort',
-            category: 'thought_level',
-            type: 'select',
-            currentValue: 'default',
-            options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }],
-          },
-          {
-            id: 'mode',
-            name: 'Mode',
-            category: 'mode',
-            type: 'select',
-            currentValue: 'agent',
-            options: [
-              { value: 'read-only' },
-              { value: 'workspace-write' },
-              { value: 'agent' },
-              { value: 'agent-full-access' },
-            ],
-          },
-        ],
+        configOptions: configOptions(process.env.FAKE_ACP_EFFORT_AFTER_MODEL !== '1'),
       };
     }
     case 'session/set_config_option':
       if (params.configId === 'model') model = String(params.value);
-      if (params.configId === 'effort') effort = String(params.value);
+      if (params.configId === 'effort' || params.configId === 'reasoning_effort') effort = String(params.value);
       if (params.configId === 'mode') mode = String(params.value);
-      return { configOptions: [] };
+      return { configOptions: process.env.FAKE_ACP_EFFORT_AFTER_MODEL === '1' ? configOptions(true) : [] };
     case 'session/prompt': {
       const blocks = params.prompt as { type: string; text?: string }[];
       const text = blocks.map((block) => block.text ?? '').join('\n');
@@ -213,3 +180,47 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     waiting.delete(message.id);
   }
 });
+
+/** The session's options; `withEffort` false leaves out the effort option. */
+function configOptions(withEffort: boolean): unknown[] {
+  return [
+    {
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      type: 'select',
+      currentValue: 'default',
+      options: [
+        // As claude-agent-acp lists them: the default names the model it stands for.
+        { value: 'default', name: 'Default (recommended)', description: 'Opus 5.5' },
+        { value: 'opus', name: 'Opus 5.5', description: 'For complex work and everyday tasks' },
+        { value: 'sonnet', name: 'Sonnet 5.5', description: 'Most efficient for simpler tasks' },
+      ],
+    },
+    ...(withEffort
+      ? [
+          {
+            id: process.env.FAKE_ACP_EFFORT_AFTER_MODEL === '1' ? 'reasoning_effort' : 'effort',
+            name: 'Effort',
+            category: 'thought_level',
+            type: 'select',
+            currentValue: 'default',
+            options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }],
+          },
+        ]
+      : []),
+    {
+      id: 'mode',
+      name: 'Mode',
+      category: 'mode',
+      type: 'select',
+      currentValue: 'agent',
+      options: [
+        { value: 'read-only' },
+        { value: 'workspace-write' },
+        { value: 'agent' },
+        { value: 'agent-full-access' },
+      ],
+    },
+  ];
+}
