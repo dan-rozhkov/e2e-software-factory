@@ -1,8 +1,8 @@
 ---
 # Settings for this agent. Edit them like the prompt below.
 # `harness` names an ACP agent in factory.config.ts (claude, codex, opencode, ...); `model` is one it offers.
-harness: claude
-model: claude-opus-5-5
+harness: codex
+model: gpt-6.2-sol
 effort: high
 timeoutMs: 1800000
 # The planner reads; it never changes the repository. Edit permissions are refused.

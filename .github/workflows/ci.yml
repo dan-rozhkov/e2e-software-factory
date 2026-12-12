@@ -33,7 +33,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec e2e-web install chromium --with-deps
-      # The e2e verifier runs on Codex here, signed in with a ChatGPT subscription: the secret
+      # The e2e verifier runs on Codex, signed in with a ChatGPT subscription: the secret
       # CODEX_AUTH_JSON holds the ~/.codex/auth.json that `codex login` saves. OPENAI_API_KEY works too.
       - name: Sign Codex in
         env:
@@ -46,7 +46,6 @@ jobs:
           fi
       - run: pnpm test:e2e
         env:
-          E2E_VERIFIER_PROVIDER: acp-codex
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       - name: Remove the Codex login
         if: always()

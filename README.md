@@ -22,15 +22,15 @@ flowchart LR
   merger --> merged[Merged, issue closed]
 ```
 
-| Agent        | Default runtime and model               | Job                                                                                                                                                                                                                                                                                    |
-| ------------ | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Planner      | Claude Code, Opus 5.5, high effort      | Reads the issue and the code, writes the plan, the acceptance criteria, and how each one will be proven. Asks the author a question when the issue can't be built as written. Read-only.                                                                                               |
-| Implementer  | Claude Code, Opus 5.5, medium effort    | Writes the code and the e2e tests, runs them, and saves screenshots and recordings as proof.                                                                                                                                                                                           |
-| Reviewer     | Claude Code, Opus 5.5, high effort      | A separate agent in a fresh sandbox. Re-runs every check and the whole e2e suite with `--no-cache`, audits the tests against each acceptance criterion, reviews the diff, then runs `e2e explore --changed-since origin/<base>` to probe the change, and approves or requests changes. |
-| Merger       | Claude Code, Opus 5.5, medium effort    | Decides how the exact commit the reviewer approved lands: merge it, merge the base branch in (which sends the change back to review), or stop.                                                                                                                                         |
-| e2e verifier | Claude Code over ACP, its default model | Runs every `agent.act` and `agent.assert` step in the e2e tests in a real browser.                                                                                                                                                                                                     |
+| Agent        | Default runtime and model         | Job                                                                                                                                                                                                                                                                                    |
+| ------------ | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Planner      | Codex, gpt-6.2-sol, high effort   | Reads the issue and the code, writes the plan, the acceptance criteria, and how each one will be proven. Asks the author a question when the issue can't be built as written. Read-only.                                                                                               |
+| Implementer  | Codex, gpt-6.2-sol, medium effort | Writes the code and the e2e tests, runs them, and saves screenshots and recordings as proof.                                                                                                                                                                                           |
+| Reviewer     | Codex, gpt-6.2-astra, high effort | A separate agent in a fresh sandbox. Re-runs every check and the whole e2e suite with `--no-cache`, audits the tests against each acceptance criterion, reviews the diff, then runs `e2e explore --changed-since origin/<base>` to probe the change, and approves or requests changes. |
+| Merger       | Codex, gpt-6.2-sol, medium effort | Decides how the exact commit the reviewer approved lands: merge it, merge the base branch in (which sends the change back to review), or stop.                                                                                                                                         |
+| e2e verifier | Codex over ACP, gpt-6.2-sol       | Runs every `agent.act` and `agent.assert` step in the e2e tests in a real browser.                                                                                                                                                                                                     |
 
-Every agent can run on another runtime or model: see [Agent runtimes](#agent-runtimes).
+Every agent signs in to Codex with one ChatGPT subscription (or `OPENAI_API_KEY`); these models are ones a ChatGPT subscription offers. Every agent can run on another runtime or model: see [Agent runtimes](#agent-runtimes).
 
 - **Proof gate.** The factory runs `pnpm lint` (oxlint), `pnpm fmt:check` (oxfmt), and `pnpm typecheck` itself, and requires a changed e2e test and at least one screenshot or recording before it opens a pull request. When the merger answers `merge`, the factory itself merges: it refuses any commit except the one the reviewer approved, refuses on any failed check, and waits for pending checks and for every name in `limits.requiredChecks`. A refusal goes back to the merger, up to three times.
 - **Adversarial review.** After the checks, the reviewer treats tests that assert nothing, assert only the starting state, or would pass without the change as blocking. Then it runs `pnpm test:e2e:explore --changed-since origin/<base>` (the `e2e.exploreCommand` in [`factory.config.ts`](factory.config.ts)), which drives the app through what the branch changed: edge inputs, empty states, reloads, and flows the tests missed. A confirmed defect in the changed behavior blocks the merge.
@@ -74,7 +74,7 @@ factory/prompts/
 
 - `system.md` is the agent's system prompt, appended to its runtime's own. Its frontmatter sets `harness`, `model`, `effort`, `timeoutMs`, and `readOnly` (edit permissions are refused, and anything left in the working tree is discarded).
 - The other files are the task the agent receives. `{{issue.title}}`-style placeholders are filled in at run time; an unknown placeholder fails the run instead of sending an empty string.
-- [`e2e-verifier.md`](factory/prompts/e2e-verifier.md) is the system prompt of the agent inside e2e tests, and its frontmatter picks the provider: `acp-claude` (default), `acp-codex`, `anthropic`, or `openai-compatible` with `baseUrl`, `model`, and `apiKeyEnv`. `E2E_VERIFIER_PROVIDER` (and `E2E_VERIFIER_MODEL`) override the provider for one machine or job: CI runs the verifier on `acp-codex`, signed in with the `CODEX_AUTH_JSON` secret (the `~/.codex/auth.json` that `codex login` saves) or `OPENAI_API_KEY`. [`e2e.config.ts`](e2e.config.ts) reads it.
+- [`e2e-verifier.md`](factory/prompts/e2e-verifier.md) is the system prompt of the agent inside e2e tests, and its frontmatter picks the provider: `acp-codex` (default, with `gpt-6.2-sol`), `acp-claude`, `anthropic`, or `openai-compatible` with `baseUrl`, `model`, and `apiKeyEnv`. `E2E_VERIFIER_PROVIDER` (and `E2E_VERIFIER_MODEL`) override the provider for one machine or job. [`e2e.config.ts`](e2e.config.ts) reads it.
 
 Pipeline settings (labels, sandbox driver and image, harnesses, checks, retry limits) live in [`factory.config.ts`](factory.config.ts).
 
@@ -117,17 +117,18 @@ Open [http://localhost:5173](http://localhost:5173). The app needs no keys.
 ### Set up the factory
 
 ```bash
+codex login                 # or put OPENAI_API_KEY in .env
 cp .env.example .env        # then fill in what your runtimes sign in with
 pnpm factory template       # build the Docker sandbox image with every harness
 pnpm factory doctor         # check Docker, each agent's runtime and sign-in, the verifier, and the repository
 ```
 
-| Variable                  | Used for                                                                                                         |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `CLAUDE_CODE_OAUTH_TOKEN` | The `claude` harness and the default e2e verifier on a Claude subscription. Create it with `claude setup-token`. |
-| `ANTHROPIC_API_KEY`       | The same, on an API key instead.                                                                                 |
-| `OPENAI_API_KEY`          | Optional. The `codex` harness or `acp-codex` verifier on an API key; `codex login` covers a subscription.        |
-| `GITHUB_TOKEN`            | Optional locally (falls back to `gh auth token`). Needs contents, issues, and pull requests write access.        |
+| Variable                  | Used for                                                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Optional. The `claude` harness or `acp-claude` verifier on a Claude subscription, from `claude setup-token`. |
+| `ANTHROPIC_API_KEY`       | The same, on an API key instead.                                                                             |
+| `OPENAI_API_KEY`          | Optional. Codex (every agent and the verifier) on an API key; `codex login` covers a ChatGPT subscription.   |
+| `GITHUB_TOKEN`            | Optional locally (falls back to `gh auth token`). Needs contents, issues, and pull requests write access.    |
 
 #### Sandboxes
 
@@ -135,7 +136,7 @@ pnpm factory doctor         # check Docker, each agent's runtime and sign-in, th
 
 ### Run it from GitHub (recommended)
 
-1. Add `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` as a repository secret, plus the keys of any other runtime you configured. The workflow builds the sandbox image on the runner.
+1. Add your ChatGPT subscription login as the repository secret `CODEX_AUTH_JSON`: `gh secret set CODEX_AUTH_JSON < ~/.codex/auth.json` after `codex login` (or add `OPENAI_API_KEY`), plus the keys of any other runtime you configured. The workflows write it to `~/.codex/auth.json` on the runner, the factory copies it into each agent's sandbox, and the runner deletes it when the job ends. The runner and your machine then share one login: if either one refreshes it and the other stops signing in, run `codex login` and set the secret again. The workflow builds the sandbox image on the runner.
 2. Optional: add `FACTORY_GITHUB_TOKEN`, a fine-grained token or GitHub App token. Pull requests opened with the default `GITHUB_TOKEN` don't trigger other workflows, so without it CI doesn't run on factory pull requests and the merger relies on the reviewer's own verification. With the token set, also list the CI job names in `limits.requiredChecks` in [`factory.config.ts`](factory.config.ts), such as `['Lint, format, typecheck', 'e2e']`: the merger then waits until every listed check has appeared and passed, instead of merging while no check has reported yet. The default `[]` merges once nothing is pending or failing, even when no check ran; a listed name that never reports (no CI-triggering token, or a workflow name instead of the job name) makes the merge time out after `ciWaitMs`.
 3. Write an issue and add the `factory` label. [`.github/workflows/factory.yml`](.github/workflows/factory.yml) does the rest and uploads the trace as an artifact.
 
@@ -165,7 +166,7 @@ pnpm exec e2e-web install chromium
 pnpm test:e2e
 ```
 
-[`e2e.config.ts`](e2e.config.ts) starts the Vite dev server itself, so there's nothing else to start. Agent steps run on the verifier from [`e2e-verifier.md`](factory/prompts/e2e-verifier.md): by default Claude Code, signed in as you are, or with `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` in `.env`. Run one test with `pnpm test:e2e tests/<file>.e2e.ts:<line>`, and add `--no-cache` to make the verifier run every agent step live instead of replaying the cache.
+[`e2e.config.ts`](e2e.config.ts) starts the Vite dev server itself, so there's nothing else to start. Agent steps run on the verifier from [`e2e-verifier.md`](factory/prompts/e2e-verifier.md): by default Codex with `gpt-6.2-sol`, signed in by `codex login` or with `OPENAI_API_KEY` in `.env`. Run one test with `pnpm test:e2e tests/<file>.e2e.ts:<line>`, and add `--no-cache` to make the verifier run every agent step live instead of replaying the cache.
 
 To explore what your branch changed instead of running a test file, run `pnpm test:e2e:explore --changed-since origin/main`: the verifier plans and drives flows through the change and reports each defect with a screenshot. The reviewer runs the same command against the pull request's base branch.
 

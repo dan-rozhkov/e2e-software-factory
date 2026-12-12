@@ -6,7 +6,9 @@
 # - anthropic: the Anthropic API; needs `model` and ANTHROPIC_API_KEY.
 # - openai-compatible: any OpenAI-compatible endpoint; needs `baseUrl`, `model`, and `apiKeyEnv`.
 # `model` is optional for ACP providers: a model value the agent offers, else its default.
-provider: acp-claude
+provider: acp-codex
+# A ChatGPT subscription offers gpt-6.2-sol, not Codex's own default model.
+model: gpt-6.2-sol
 ---
 
 You are the verification agent of a software factory: you check, in a real browser, that code written by other agents works. No human reviews this code, so your judgment is the last line of defense.

@@ -57,13 +57,19 @@ test.describe('harness env', { tags: ['factory'] }, () => {
 });
 
 test.describe('agent settings', { tags: ['factory'] }, () => {
-  test('every role runs on Claude Code with Opus 5.5 by default', () => {
+  test('every role runs on Codex by default, on models a ChatGPT subscription offers', () => {
+    const models = {
+      planner: 'gpt-6.2-sol',
+      implementer: 'gpt-6.2-sol',
+      reviewer: 'gpt-6.2-astra',
+      merger: 'gpt-6.2-sol',
+    };
     for (const role of ['planner', 'implementer', 'reviewer', 'merger'] as const) {
       const agent = loadAgentPrompt(role);
 
-      expect(agent.harness).toBe('claude');
-      expect(agent.model).toBe('claude-opus-5-5');
-      expect(resolveHarness(factoryConfig, agent).command).toEqual(['claude-agent-acp']);
+      expect(agent.harness).toBe('codex');
+      expect(agent.model).toBe(models[role]);
+      expect(resolveHarness(factoryConfig, agent).command).toEqual(['codex-acp']);
     }
   });
 
@@ -89,8 +95,8 @@ test.describe('agent settings', { tags: ['factory'] }, () => {
 
 test.describe('e2e verifier', { tags: ['factory'] }, () => {
   test('E2E_VERIFIER_PROVIDER picks another provider without editing the prompt, as CI does', () => {
-    expect(verifierSettings(undefined, { E2E_VERIFIER_PROVIDER: 'acp-codex' }).provider).toBe('acp-codex');
-    expect(verifierSettings(undefined, {}).provider).toBe('acp-claude');
+    expect(verifierSettings(undefined, { E2E_VERIFIER_PROVIDER: 'acp-claude' }).provider).toBe('acp-claude');
+    expect(verifierSettings(undefined, {}).provider).toBe('acp-codex');
     expect(
       verifierSettings(undefined, { E2E_VERIFIER_PROVIDER: 'acp-codex', E2E_VERIFIER_MODEL: 'gpt-6.2-sol' }).model,
     ).toBe('gpt-6.2-sol');
@@ -111,8 +117,9 @@ test.describe('e2e verifier', { tags: ['factory'] }, () => {
     GITHUB_TOKEN: 'ghp',
   };
 
-  test('runs on Claude Code over ACP by default, so a Claude subscription is enough', () => {
-    expect(verifierSettings(undefined, {}).provider).toBe('acp-claude');
+  test('runs on Codex over ACP by default, so a ChatGPT subscription is enough', () => {
+    expect(verifierSettings(undefined, {}).provider).toBe('acp-codex');
+    expect(verifierSettings(undefined, {}).model).toBe('gpt-6.2-sol');
   });
 
   test('acp-claude gets the Claude key or subscription token and nothing else', () => {
