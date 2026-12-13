@@ -1,0 +1,66 @@
+{
+  "format": "sideform.agent-steps",
+  "version": 1,
+  "scope": "tests/todos.test.ts > duplicate todos > adds a different todo after a duplicate",
+  "steps": {
+    "237a7d3e7dd43bc708fc645be85efafa7fa8dc2142b5e62012b327f9faa9214e#0": {
+      "kind": "act",
+      "instruction": "Add a todo named {title}",
+      "actions": [
+        {
+          "op": "fill",
+          "locator": {
+            "kind": "placeholder",
+            "value": "What needs doing?"
+          },
+          "text": "Write the release notes"
+        },
+        {
+          "op": "click",
+          "locator": {
+            "kind": "role",
+            "role": "button",
+            "name": "Add"
+          }
+        }
+      ]
+    },
+    "dcf4a9d043089ac3418d6861a9ee9cd396db089e13d0415a00ec8faf21440baa#0": {
+      "kind": "act",
+      "instruction": "Replace the text in New todo with {title} and submit it",
+      "actions": [
+        {
+          "op": "click",
+          "locator": {
+            "kind": "placeholder",
+            "value": "What needs doing?"
+          }
+        },
+        {
+          "op": "press",
+          "locator": {
+            "kind": "placeholder",
+            "value": "What needs doing?"
+          },
+          "key": "Meta+a"
+        },
+        {
+          "op": "fill",
+          "locator": {
+            "kind": "placeholder",
+            "value": "What needs doing?"
+          },
+          "text": "Book the venue"
+        },
+        {
+          "op": "click",
+          "locator": {
+            "kind": "role",
+            "role": "button",
+            "name": "Add"
+          }
+        }
+      ]
+    }
+  }
+}

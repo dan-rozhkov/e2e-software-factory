@@ -16,6 +16,8 @@ export function saveTodos(storage: Storage, todos: Todo[]): void {
 }
 
 export function addTodo(todos: Todo[], title: string): Todo[] {
+  const normalized = title.trim().toLowerCase();
+  if (todos.some((todo) => todo.title.trim().toLowerCase() === normalized)) return todos;
   return [...todos, { id: crypto.randomUUID(), title, done: false }];
 }
 

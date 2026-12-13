@@ -22,16 +22,33 @@ h1 {
 }
 
 .add-form {
-  display: flex;
-  gap: 0.5rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 0.5rem;
 }
 
 .add-form input {
-  flex: 1;
+  min-width: 0;
   padding: 0.5rem 0.75rem;
   font: inherit;
   border: 1px solid #d0d7de;
   border-radius: 6px;
+}
+
+.add-form button {
+  grid-row: 1;
+  grid-column: 2;
+}
+
+.add-feedback {
+  grid-column: 1;
+  margin: 0;
+  color: #a40e26;
+  overflow-wrap: anywhere;
+}
+
+.add-feedback:not(:empty) {
+  margin-top: 0.25rem;
 }
 
 button {

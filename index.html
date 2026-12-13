@@ -10,7 +10,15 @@
       <h1>Todos</h1>
       <form class="add-form" aria-label="Add a todo">
         <label class="visually-hidden" for="new-todo">New todo</label>
-        <input id="new-todo" name="title" placeholder="What needs doing?" autocomplete="off" required />
+        <input
+          id="new-todo"
+          name="title"
+          placeholder="What needs doing?"
+          autocomplete="off"
+          aria-describedby="new-todo-feedback"
+          required
+        />
+        <p id="new-todo-feedback" class="add-feedback" aria-live="polite"></p>
         <button type="submit">Add</button>
       </form>
       <ul class="todo-list" aria-label="Todos"></ul>

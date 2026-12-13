@@ -12,6 +12,7 @@ import {
 
 const form = document.querySelector<HTMLFormElement>('.add-form')!;
 const input = document.querySelector<HTMLInputElement>('#new-todo')!;
+const feedback = document.querySelector<HTMLParagraphElement>('#new-todo-feedback')!;
 const list = document.querySelector<HTMLUListElement>('.todo-list')!;
 const clearButton = document.querySelector<HTMLButtonElement>('.clear-completed')!;
 const empty = document.querySelector<HTMLParagraphElement>('.empty')!;
@@ -62,9 +63,20 @@ form.addEventListener('submit', (event) => {
   event.preventDefault();
   const title = input.value.trim();
   if (!title) return;
-  update(addTodo(todos, title));
+  const next = addTodo(todos, title);
+  if (next === todos) {
+    feedback.textContent = 'That todo is already on the list';
+    return;
+  }
+
+  feedback.textContent = '';
+  update(next);
   input.value = '';
   input.focus();
+});
+
+input.addEventListener('input', () => {
+  feedback.textContent = '';
 });
 
 clearButton.addEventListener('click', () => update(clearCompleted(todos)));
