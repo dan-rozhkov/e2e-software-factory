@@ -207,33 +207,40 @@ export class GitHub {
    * without adding binaries to the code history.
    */
   async commitFiles(branch: string, files: { path: string; content: Uint8Array }[], message: string): Promise<string> {
-    let parent: string | undefined;
-    let baseTree: string | undefined;
-    try {
-      const ref = await this.request<{ object: { sha: string } }>('GET', `/git/ref/heads/${branch}`);
-      parent = ref.object.sha;
-      const commit = await this.request<{ tree: { sha: string } }>('GET', `/git/commits/${parent}`);
-      baseTree = commit.tree.sha;
-    } catch {
-      // The branch does not exist yet; the first commit creates it without a parent.
-    }
-    const tree = [];
+    const blobs = [];
     for (const file of files) {
       const blob = await this.request<{ sha: string }>('POST', '/git/blobs', {
         content: Buffer.from(file.content).toString('base64'),
         encoding: 'base64',
       });
-      tree.push({ path: file.path, mode: '100644', type: 'blob', sha: blob.sha });
+      blobs.push({ path: file.path, mode: '100644', type: 'blob', sha: blob.sha });
     }
-    const newTree = await this.request<{ sha: string }>('POST', '/git/trees', { tree, base_tree: baseTree });
-    const commit = await this.request<{ sha: string }>('POST', '/git/commits', {
-      message,
-      tree: newTree.sha,
-      parents: parent ? [parent] : [],
-    });
-    if (parent) await this.request('PATCH', `/git/refs/heads/${branch}`, { sha: commit.sha, force: false });
-    else await this.request('POST', '/git/refs', { ref: `refs/heads/${branch}`, sha: commit.sha });
-    return commit.sha;
+    // Runs for other issues commit evidence to the same branch; when one moves it first, start again from its tip.
+    for (let attempt = 1; ; attempt++) {
+      let parent: string | undefined;
+      let baseTree: string | undefined;
+      try {
+        const ref = await this.request<{ object: { sha: string } }>('GET', `/git/ref/heads/${branch}`);
+        parent = ref.object.sha;
+        const commit = await this.request<{ tree: { sha: string } }>('GET', `/git/commits/${parent}`);
+        baseTree = commit.tree.sha;
+      } catch {
+        // The branch does not exist yet; the first commit creates it without a parent.
+      }
+      const newTree = await this.request<{ sha: string }>('POST', '/git/trees', { tree: blobs, base_tree: baseTree });
+      const commit = await this.request<{ sha: string }>('POST', '/git/commits', {
+        message,
+        tree: newTree.sha,
+        parents: parent ? [parent] : [],
+      });
+      try {
+        if (parent) await this.request('PATCH', `/git/refs/heads/${branch}`, { sha: commit.sha, force: false });
+        else await this.request('POST', '/git/refs', { ref: `refs/heads/${branch}`, sha: commit.sha });
+        return commit.sha;
+      } catch (error) {
+        if (attempt >= 5 || !/ failed with 422/.test((error as Error).message)) throw error;
+      }
+    }
   }
 
   /** A URL that renders a file from the repository in Markdown, private repositories included. */

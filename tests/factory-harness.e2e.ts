@@ -65,7 +65,7 @@ test.describe('agent settings', { tags: ['factory'] }, () => {
     const models = {
       planner: 'gpt-6.2-sol',
       implementer: 'gpt-6.2-sol',
-      reviewer: 'gpt-6.2-astra',
+      reviewer: 'gpt-6.1-terra',
       merger: 'gpt-6.2-sol',
     };
     for (const role of ['planner', 'implementer', 'reviewer', 'merger'] as const) {

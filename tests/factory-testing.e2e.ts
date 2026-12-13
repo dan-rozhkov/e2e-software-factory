@@ -1,5 +1,5 @@
 import { test, expect } from 'e2e';
-import { testingTool } from '../factory/src/config.ts';
+import { testingTool, withEnvOverrides } from '../factory/src/config.ts';
 import { reviewerCommands } from '../factory/src/pipeline.ts';
 import { loadAgentPrompt, renderTask, type AgentName } from '../factory/src/prompts.ts';
 import { promptVars, testingCredentials } from '../factory/src/testing.ts';
@@ -95,6 +95,12 @@ test.describe('testing tool switch', { tags: ['factory'] }, () => {
       liveCommand: 'pnpm test:agent:live',
       exploreCommand: 'pnpm test:agent:explore --changed-since origin/main',
     });
+  });
+
+  test('FACTORY_BASE_BRANCH points one run at another base branch', () => {
+    expect(withEnvOverrides(factoryConfig, {}).baseBranch).toBe('main');
+    expect(withEnvOverrides(factoryConfig, { FACTORY_BASE_BRANCH: ' ab/e2e ' }).baseBranch).toBe('ab/e2e');
+    expect(withEnvOverrides(factoryConfig, { FACTORY_BASE_BRANCH: '' }).baseBranch).toBe('main');
   });
 
   test('an unknown FACTORY_TESTING value fails and names the tools it could be', () => {
