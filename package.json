@@ -30,13 +30,16 @@
     "@opentelemetry/exporter-trace-otlp-proto": "^0.302.0",
     "@opentelemetry/resources": "^3.1.2",
     "@opentelemetry/sdk-trace": "3.1.2",
+    "@sideform/browser-agent": "github:dan-rozhkov/browser-agent#3cdfb930b18472389815bbedeed4c1b18552999b",
     "@types/node": "^26.6.11",
     "ai": "^7.1.0",
     "e2e": "^0.26.1",
     "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
+    "playwright-core": "1.65.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
+    "vitest": "^4.0.0",
     "yaml": "^2.9.1"
   },
   "engines": {
