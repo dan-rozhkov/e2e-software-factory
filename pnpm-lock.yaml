@@ -222,8 +222,8 @@ importers:
         specifier: 3.1.2
         version: 3.1.2(@opentelemetry/api@1.10.0)
       '@sideform/browser-agent':
-        specifier: github:dan-rozhkov/browser-agent#e23dbe9c51702171f2fd2bf740ae57875bfda5ad
-        version: https://codeload.github.com/dan-rozhkov/browser-agent/tar.gz/e23dbe9c51702171f2fd2bf740ae57875bfda5ad(@ai-sdk/openai-compatible@3.0.104(zod@4.6.7))(ai@7.1.1(zod@4.6.7))(playwright-core@1.65.1)
+        specifier: github:dan-rozhkov/browser-agent#e66698e9d7f0724d8c051953520972caa830d904
+        version: https://codeload.github.com/dan-rozhkov/browser-agent/tar.gz/e66698e9d7f0724d8c051953520972caa830d904(@ai-sdk/openai-compatible@3.0.104(zod@4.6.7))(ai@7.1.1(zod@4.6.7))(playwright-core@1.65.1)
       '@types/node':
         specifier: ^26.6.11
         version: 26.6.11
@@ -1246,8 +1246,8 @@ packages:
   '@rolldown/pluginutils@1.1.1':
     resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
 
-  '@sideform/browser-agent@https://codeload.github.com/dan-rozhkov/browser-agent/tar.gz/e23dbe9c51702171f2fd2bf740ae57875bfda5ad':
-    resolution: {gitHosted: true, integrity: sha512-CJAu8wbs7D3X9pO+ZJ5VesDDOdZyDEBheWpGrZsXJhTBr5z8Cb9wQ1aNv1VZAKMHtUtzWPTScZCOJ1nedT810Q==, tarball: https://codeload.github.com/dan-rozhkov/browser-agent/tar.gz/e23dbe9c51702171f2fd2bf740ae57875bfda5ad}
+  '@sideform/browser-agent@https://codeload.github.com/dan-rozhkov/browser-agent/tar.gz/e66698e9d7f0724d8c051953520972caa830d904':
+    resolution: {gitHosted: true, integrity: sha512-x+QKbnueHyoVoWZMhODuVUIanLZpPVK5IWn5Y09VeAX5N+Zw0wjZdUno+ZCVhSwltZNp6nKLKpL+si7WyFC6Qw==, tarball: https://codeload.github.com/dan-rozhkov/browser-agent/tar.gz/e66698e9d7f0724d8c051953520972caa830d904}
     version: 0.4.12
     engines: {node: '>=20'}
     hasBin: true
@@ -2929,7 +2929,7 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.1': {}
 
-  '@sideform/browser-agent@https://codeload.github.com/dan-rozhkov/browser-agent/tar.gz/e23dbe9c51702171f2fd2bf740ae57875bfda5ad(@ai-sdk/openai-compatible@3.0.104(zod@4.6.7))(ai@7.1.1(zod@4.6.7))(playwright-core@1.65.1)':
+  '@sideform/browser-agent@https://codeload.github.com/dan-rozhkov/browser-agent/tar.gz/e66698e9d7f0724d8c051953520972caa830d904(@ai-sdk/openai-compatible@3.0.104(zod@4.6.7))(ai@7.1.1(zod@4.6.7))(playwright-core@1.65.1)':
     dependencies:
       postcss: 8.5.34
       postcss-selector-parser: 7.2.1
