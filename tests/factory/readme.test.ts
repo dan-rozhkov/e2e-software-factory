@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { test, expect } from 'e2e';
+import { test, expect, describe } from 'vitest';
 
-const root = new URL('../', import.meta.url);
+const root = new URL('../../', import.meta.url);
 const readme = readFileSync(new URL('README.md', root), 'utf8');
 const packageJson = JSON.parse(readFileSync(new URL('package.json', root), 'utf8')) as {
   scripts: Record<string, string>;
@@ -43,7 +43,7 @@ WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEM
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`;
 
-test.describe('readme', { tags: ['docs'] }, () => {
+describe('readme', () => {
   test('follows the e2e example outline', () => {
     const headings = [...readme.matchAll(/^(#{1,2}) (.+)$/gm)].map((match) => `${match[1]} ${match[2]}`);
 
@@ -74,8 +74,8 @@ test.describe('readme', { tags: ['docs'] }, () => {
       expect.arrayContaining([
         'tests/todos.e2e.ts',
         'tests/remaining.e2e.ts',
-        'tests/factory-agents.e2e.ts',
-        'tests/readme.e2e.ts',
+        'tests/factory/agents.test.ts',
+        'tests/factory/readme.test.ts',
         'e2e.config.ts',
         'factory.config.ts',
         '.github/workflows/factory.yml',

@@ -1,9 +1,9 @@
-import { test, expect } from 'e2e';
-import { testingTool, withEnvOverrides } from '../factory/src/config.ts';
-import { reviewerCommands } from '../factory/src/pipeline.ts';
-import { loadAgentPrompt, renderTask, type AgentName } from '../factory/src/prompts.ts';
-import { promptVars, testingCredentials } from '../factory/src/testing.ts';
-import factoryConfig from '../factory.config.ts';
+import { test, expect, describe } from 'vitest';
+import { testingTool, withEnvOverrides } from '../../factory/src/config.ts';
+import { reviewerCommands } from '../../factory/src/pipeline.ts';
+import { loadAgentPrompt, renderTask, type AgentName } from '../../factory/src/prompts.ts';
+import { promptVars, testingCredentials } from '../../factory/src/testing.ts';
+import factoryConfig from '../../factory.config.ts';
 
 function failure(run: () => unknown): string {
   try {
@@ -75,7 +75,7 @@ function renderAll(env: Record<string, string>): Record<string, string> {
   return rendered;
 }
 
-test.describe('testing tool switch', { tags: ['factory'] }, () => {
+describe('testing tool switch', () => {
   test('the factory tests with e2e by default', () => {
     const tool = testingTool(factoryConfig, {});
 
@@ -91,7 +91,7 @@ test.describe('testing tool switch', { tags: ['factory'] }, () => {
     expect(tool.name).toBe('browser-agent');
     expect(tool.mcp).toEqual({ name: 'browser', command: 'pnpm', args: ['exec', 'browser-agent-mcp'] });
     expect(reviewerCommands(factoryConfig, browserAgent)).toEqual({
-      checks: '- `pnpm lint`\n- `pnpm fmt:check`\n- `pnpm typecheck`',
+      checks: '- `pnpm lint`\n- `pnpm fmt:check`\n- `pnpm typecheck`\n- `pnpm test:factory`',
       liveCommand: 'pnpm test:agent:live',
       exploreCommand: 'pnpm test:agent:explore --changed-since origin/main',
     });

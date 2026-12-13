@@ -44,6 +44,8 @@ export default defineFactoryConfig({
     lint: 'pnpm lint',
     format: 'pnpm fmt:check',
     typecheck: 'pnpm typecheck',
+    // The factory's own tests on Vitest: no browser, no model, a few seconds.
+    factory: 'pnpm test:factory',
   },
   // How agents test the app. `e2e` runs the e2e.dev runner; `browser-agent` runs Vitest with
   // @sideform/browser-agent. FACTORY_TESTING=e2e|browser-agent overrides `tool` for one run.
@@ -71,7 +73,7 @@ export default defineFactoryConfig({
         command: 'pnpm test:agent',
         liveCommand: 'pnpm test:agent:live',
         exploreCommand: 'pnpm test:agent:explore',
-        testFiles: 'tests/**/*.test.ts',
+        testFiles: 'tests/*.test.ts',
         mcp: { name: 'browser', command: 'pnpm', args: ['exec', 'browser-agent-mcp'] },
         skill: '.agents/skills/browser-agent/SKILL.md',
         cacheDir: '.browser-agent/cache',

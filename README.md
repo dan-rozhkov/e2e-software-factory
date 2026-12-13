@@ -85,7 +85,7 @@ Pipeline settings (labels, sandbox driver and image, harnesses, checks, testing 
 `testing.tool` in `factory.config.ts` picks how agents test the app, and `FACTORY_TESTING` overrides it for one run (a repository variable in GitHub Actions):
 
 - `e2e` (default): e2e.dev tests in `tests/*.e2e.ts`, the `e2e` MCP server, and the e2e verifier.
-- `browser-agent`: Vitest tests in `tests/**/*.test.ts` with @sideform/browser-agent, the `browser` MCP server, `pnpm test:agent:live` and `pnpm test:agent:explore`. Its model signs in with `OPENROUTER_API_KEY` (or `BROWSER_AGENT_API_KEY` and `BROWSER_AGENT_BASE_URL`); `BROWSER_AGENT_MODEL` picks the model.
+- `browser-agent`: Vitest tests in `tests/*.test.ts` with @sideform/browser-agent, the `browser` MCP server, `pnpm test:agent:live` and `pnpm test:agent:explore`. Its model signs in with `OPENROUTER_API_KEY` (or `BROWSER_AGENT_API_KEY` and `BROWSER_AGENT_BASE_URL`); `BROWSER_AGENT_MODEL` picks the model.
 
 Each tool lists its commands, MCP server, skill, cache, artifacts, the variables the implementer and reviewer get, and its prompt fragments.
 
@@ -170,7 +170,7 @@ pnpm factory traces     # browse the traces
 
 ## End-to-end tests
 
-The todo app's tests are [`tests/todos.e2e.ts`](tests/todos.e2e.ts) (adding, completing, and deleting todos) and [`tests/remaining.e2e.ts`](tests/remaining.e2e.ts) (the remaining count). They drive the page with `agent.act` steps that the e2e verifier runs, and check the result with exact locators. [`tests/factory-agents.e2e.ts`](tests/factory-agents.e2e.ts), [`tests/factory-harness.e2e.ts`](tests/factory-harness.e2e.ts), [`tests/factory-acp.e2e.ts`](tests/factory-acp.e2e.ts), [`tests/factory-merge.e2e.ts`](tests/factory-merge.e2e.ts), and [`tests/factory-testing.e2e.ts`](tests/factory-testing.e2e.ts) check the factory itself without a browser: agent settings and sign-in, the ACP runner against a scripted fake agent, the reviewer task, the merger, the merge gate, and the testing tool switch. [`tests/readme.e2e.ts`](tests/readme.e2e.ts) checks this README's outline, links, and images.
+The todo app's tests are [`tests/todos.e2e.ts`](tests/todos.e2e.ts) (adding, completing, and deleting todos) and [`tests/remaining.e2e.ts`](tests/remaining.e2e.ts) (the remaining count). They drive the page with `agent.act` steps that the e2e verifier runs, and check the result with exact locators. The factory's own tests are in [`tests/factory/`](tests/factory) and run on Vitest with `pnpm test:factory`, without a browser or a model: [`agents.test.ts`](tests/factory/agents.test.ts), [`harness.test.ts`](tests/factory/harness.test.ts), [`acp.test.ts`](tests/factory/acp.test.ts), [`merge.test.ts`](tests/factory/merge.test.ts), [`sandbox.test.ts`](tests/factory/sandbox.test.ts), and [`testing.test.ts`](tests/factory/testing.test.ts) check agent settings and sign-in, the ACP runner against a scripted fake agent, the reviewer task, the merger, the merge gate, the sandboxes, and the testing tool switch. [`readme.test.ts`](tests/factory/readme.test.ts) checks this README's outline, links, and images.
 
 Locally, Chromium runs on your machine. Install it once (add `--with-deps` on a bare Linux machine), then run the suite:
 
