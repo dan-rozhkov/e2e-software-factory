@@ -66,8 +66,8 @@ export class Workspace {
     this.githubToken = githubToken;
     this.remoteUrl = options.remoteUrl ?? `https://github.com/${repo}.git`;
     this.hostGit = options.hostGit ?? hostGitWithToken(githubToken);
-    // The e2e browser runs next to the app, in the same sandbox.
-    this.appPort = sandbox.appPort ?? config.e2e.appPort;
+    // The test browser runs next to the app, in the same sandbox.
+    this.appPort = sandbox.appPort ?? config.testing.appPort;
     this.appUrl = `http://127.0.0.1:${this.appPort}`;
   }
 

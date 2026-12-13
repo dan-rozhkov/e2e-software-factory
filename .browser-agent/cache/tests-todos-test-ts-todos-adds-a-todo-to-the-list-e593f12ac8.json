@@ -1,0 +1,29 @@
+{
+  "format": "sideform.agent-steps",
+  "version": 1,
+  "scope": "tests/todos.test.ts > todos > adds a todo to the list",
+  "steps": {
+    "237a7d3e7dd43bc708fc645be85efafa7fa8dc2142b5e62012b327f9faa9214e#0": {
+      "kind": "act",
+      "instruction": "Add a todo named {title}",
+      "actions": [
+        {
+          "op": "fill",
+          "locator": {
+            "kind": "placeholder",
+            "value": "What needs doing?"
+          },
+          "text": "Write the release notes"
+        },
+        {
+          "op": "click",
+          "locator": {
+            "kind": "role",
+            "role": "button",
+            "name": "Add"
+          }
+        }
+      ]
+    }
+  }
+}

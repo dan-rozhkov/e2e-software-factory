@@ -10,8 +10,8 @@ Implement this issue on branch `{{branch}}` (based on `{{baseBranch}}`).
 
 # Done means
 
-- The acceptance criteria hold, and an e2e test under `tests/` proves each one.
-- Your tests pass with `{{e2eCommand}} <file>`, and the whole suite passes with `{{e2eCommand}} --no-cache`.
+- The acceptance criteria hold, and {{testing.aTest}} under `tests/` proves each one.
+- Your tests pass with `{{testing.command}} <file>`, and the whole suite passes with `{{testing.liveCommand}}`.
 - These checks exit 0:
 {{checks}}
 - At least one screenshot or recording in `{{evidenceDir}}/` shows the change working.

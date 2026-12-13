@@ -15,3 +15,6 @@ node_modules/
 .factory/
 evidence/
 dist/
+
+# browser-agent: run output (the step cache in .browser-agent/cache/ is committed)
+.browser-agent/results/

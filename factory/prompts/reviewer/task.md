@@ -23,14 +23,14 @@ Review the pull request for issue #{{issue.number}} at commit `{{headSha}}` (rev
 Run these first, and record each result before you explore:
 
 {{checks}}
-- `{{e2eCommand}} --no-cache`
+- `{{liveCommand}}`
 
 # Then audit, review, and explore
 
 1. Audit the tests against every acceptance criterion above. Missing or ineffective proof (a test that asserts nothing, asserts only the starting state, or would pass without the change) is blocking.
 2. Review the diff for bugs, edge cases, and regressions.
 3. Probe the change adversarially (edge inputs, empty states, reloads, flows the tests missed):
-   - `{{e2eExploreCommand}}`
+   - `{{exploreCommand}}`
 
    A confirmed defect in the changed behavior is blocking; include its reproduction steps and evidence. Say whether exploration ran cleanly, was skipped, or was blocked.
 

@@ -1,0 +1,78 @@
+{
+  "format": "sideform.agent-steps",
+  "version": 1,
+  "scope": "tests/remaining.test.ts > remaining count > keeps the count when a done todo is deleted",
+  "steps": {
+    "0270c8d8c03e28f9022c7baeab3044cef225aee2634dc3792705efaf6346330a#0": {
+      "kind": "act",
+      "instruction": "Mark {title} as done",
+      "actions": [
+        {
+          "op": "click",
+          "locator": {
+            "kind": "label",
+            "value": "Write the release notes"
+          }
+        }
+      ]
+    },
+    "237a7d3e7dd43bc708fc645be85efafa7fa8dc2142b5e62012b327f9faa9214e#0": {
+      "kind": "act",
+      "instruction": "Add a todo named {title}",
+      "actions": [
+        {
+          "op": "fill",
+          "locator": {
+            "kind": "placeholder",
+            "value": "What needs doing?"
+          },
+          "text": "Write the release notes"
+        },
+        {
+          "op": "click",
+          "locator": {
+            "kind": "role",
+            "role": "button",
+            "name": "Add"
+          }
+        }
+      ]
+    },
+    "8d0674e51195c217c7a806a6bf65d97b3c2ed24e8f0e97ba2238c16bacc7c53a#0": {
+      "kind": "act",
+      "instruction": "Delete the todo named {title}",
+      "actions": [
+        {
+          "op": "click",
+          "locator": {
+            "kind": "role",
+            "role": "button",
+            "name": "Delete Write the release notes"
+          }
+        }
+      ]
+    },
+    "9f87a58c7600a647b3c9a2f247da969ce82ed187c2e197c687a7c5f20dbb1bd5#0": {
+      "kind": "act",
+      "instruction": "Add a todo named {title}",
+      "actions": [
+        {
+          "op": "fill",
+          "locator": {
+            "kind": "placeholder",
+            "value": "What needs doing?"
+          },
+          "text": "Book the venue"
+        },
+        {
+          "op": "click",
+          "locator": {
+            "kind": "role",
+            "role": "button",
+            "name": "Add"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -32,7 +32,7 @@ export interface Sandbox {
    * the factory checkout, never from the repository under work, so a pull request cannot change it.
    */
   readonly toolsDir: string;
-  /** The port the app's dev server takes in this sandbox; `e2e.appPort` when the driver does not pick one. */
+  /** The port the app's dev server takes in this sandbox; `testing.appPort` when the driver does not pick one. */
   readonly appPort?: number;
   /** Runs a shell command and returns its output; a non-zero exit is not an error. */
   exec(command: string, options?: ExecOptions): Promise<ExecResult>;

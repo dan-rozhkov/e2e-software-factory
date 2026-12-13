@@ -1,0 +1,3 @@
+- At least one **screenshot** of the finished feature: use the e2e MCP `screenshot` tool with `path: "evidence/<name>.png"`.
+- A **recording** of the main flow when the change is interactive: `start_recording` and `stop_recording` in an e2e MCP session, or `--video on` on the test run. Copy the `.webm` file into `evidence/`.
+- Optionally, the e2e run's summary (`.e2e/summary.md`) as a report.

@@ -1,0 +1,1 @@
+- You have the `e2e` MCP server for a live session on the app, and the e2e CLI. Agent steps in e2e tests run on the e2e verifier configured in `e2e.config.ts`.

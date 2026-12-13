@@ -90,6 +90,7 @@ Today the factory reads GitHub issues and talks back on them. With an issue-sour
 - ✅ Any model a harness offers, chosen per role with `model:` and `effort:`.
 - ✅ The verifier on Codex or Claude over ACP, or on Anthropic or any OpenAI-compatible URL with a key.
 - 🟢 Local models (Ollama, vLLM, LM Studio) through OpenCode or the `openai-compatible` verifier.
+- ✅ Another testing stack: `testing.tool: 'browser-agent'` (or `FACTORY_TESTING=browser-agent`) swaps e2e for Vitest with @sideform/browser-agent on any OpenAI-compatible model, OpenRouter by default. Another stack is one more entry under `testing.tools` and a folder of prompt fragments.
 
 ## Testing
 

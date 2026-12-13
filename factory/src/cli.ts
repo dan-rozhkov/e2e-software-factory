@@ -3,10 +3,11 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { loadEnv, loadFactoryConfig, ROOT } from './config.ts';
+import { loadEnv, loadFactoryConfig, ROOT, testingTool } from './config.ts';
 import { GitHub, sleep } from './github.ts';
 import { runIssue } from './pipeline.ts';
 import { loadAgentPrompt } from './prompts.ts';
+import { promptVars, testingCredentials } from './testing.ts';
 import { RUNS_DIR } from './trace/recorder.ts';
 import { harnessFiles, resolveHarness, signIn } from './harness.ts';
 import { CONTAINER_LABEL, OWNER_LABEL, staleContainers } from './sandbox/docker.ts';
@@ -22,8 +23,8 @@ Usage:
   pnpm factory watch              Pick up open issues labeled "factory", one at a time
   pnpm factory traces [--port]    Browse the traces of every run (default port 4400)
   pnpm factory template           Build the Docker sandbox image with every harness installed
-  pnpm factory doctor             Check the sandbox, each agent's harness and sign-in, the verifier, and the repository
-  pnpm factory smoke              Run this checkout's e2e suite in a sandbox, as the agents do
+  pnpm factory doctor             Check the sandbox, each agent's harness and sign-in, the testing tool, and the repository
+  pnpm factory smoke              Run this checkout's test suite live in a sandbox, as the agents do
   pnpm factory cleanup            Remove sandbox containers a stopped run left behind
 `;
 
@@ -170,7 +171,7 @@ async function doctor(): Promise<void> {
   }
   for (const role of ['planner', 'implementer', 'reviewer', 'merger'] as const) {
     await check(`${role}`, () => {
-      const agent = loadAgentPrompt(role);
+      const agent = loadAgentPrompt(role, promptVars(config));
       const harness = resolveHarness(config, agent);
       const [executable] = harness.command;
       if (driver === 'docker') {
@@ -191,17 +192,27 @@ async function doctor(): Promise<void> {
       return `${agent.harness} ${agent.model ?? '(default model)'}${agent.effort ? ` (${agent.effort})` : ''}, ${auth}`;
     });
   }
-  await check('e2e verifier', () => {
-    const verifier = verifierSettings();
-    const env = Object.keys(verifierEnv(verifier));
-    const files = harnessFiles({ files: verifierFiles(verifier) }).map((file) => file.to);
-    if (env.length === 0 && files.length === 0) {
-      if (driver === 'local' && verifier.provider.startsWith('acp-'))
-        return `${verifier.provider}, nothing forwarded: it uses your own login on this machine`;
-      throw new Error(`${verifier.provider} has no credentials in the environment`);
-    }
-    return `${verifier.provider}${verifier.model ? ` ${verifier.model}` : ''}, signs in with ${[...env, ...files].join(', ')}`;
-  });
+  const tool = testingTool(config);
+  if (tool.name === 'browser-agent') {
+    await check('browser-agent model', () => {
+      const env = Object.keys(testingCredentials(tool).env);
+      if (!env.includes('OPENROUTER_API_KEY') && !env.includes('BROWSER_AGENT_API_KEY'))
+        throw new Error('set OPENROUTER_API_KEY or BROWSER_AGENT_API_KEY');
+      return `signs in with ${env.join(', ')}`;
+    });
+  } else {
+    await check('e2e verifier', () => {
+      const verifier = verifierSettings();
+      const env = Object.keys(verifierEnv(verifier));
+      const files = harnessFiles({ files: verifierFiles(verifier) }).map((file) => file.to);
+      if (env.length === 0 && files.length === 0) {
+        if (driver === 'local' && verifier.provider.startsWith('acp-'))
+          return `${verifier.provider}, nothing forwarded: it uses your own login on this machine`;
+        throw new Error(`${verifier.provider} has no credentials in the environment`);
+      }
+      return `${verifier.provider}${verifier.model ? ` ${verifier.model}` : ''}, signs in with ${[...env, ...files].join(', ')}`;
+    });
+  }
   await check('GitHub repository', async () => {
     const client = github();
     const repo = await client.request<{ full_name: string; default_branch: string; permissions?: { push: boolean } }>(
@@ -214,7 +225,7 @@ async function doctor(): Promise<void> {
   });
 }
 
-/** Copies this working tree into a sandbox and runs the e2e suite there, as the agents do, without GitHub. */
+/** Copies this working tree into a sandbox and runs the test suite live there, as the agents do, without GitHub. */
 async function smoke(): Promise<void> {
   const workspace = await Workspace.create({
     config,
@@ -239,12 +250,12 @@ async function smoke(): Promise<void> {
       },
     );
     for (const setup of config.sandbox.setup) await workspace.execOrThrow(setup);
-    const verifier = verifierSettings();
-    for (const file of harnessFiles({ files: verifierFiles(verifier) }))
-      await workspace.writeFile(file.to, file.content);
-    const result = await workspace.exec(`${config.e2e.command} --no-cache`, {
+    const tool = testingTool(config);
+    const credentials = testingCredentials(tool);
+    for (const file of credentials.files) await workspace.writeFile(file.to, file.content);
+    const result = await workspace.exec(tool.liveCommand, {
       timeoutMs: 20 * 60 * 1000,
-      envs: { APP_URL: workspace.appUrl, APP_PORT: String(workspace.appPort), ...verifierEnv(verifier) },
+      envs: { APP_URL: workspace.appUrl, APP_PORT: String(workspace.appPort), ...credentials.env },
     });
     console.log(result.stdout, result.stderr);
     process.exitCode = result.exitCode;

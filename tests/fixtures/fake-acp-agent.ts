@@ -7,7 +7,7 @@
  * - `{ "submitCodex": {...} }`: the same, wrapped the way Codex reports MCP calls
  * - `{ "text": "..." }`: an agent message chunk
  * - `{ "edit": "path" }`: asks permission to edit, then submits `{ "outcome": <option kind> }`
- * - `{ "echo": true }`: submits what it received: system prompt, prompt text, prompt count, model, effort
+ * - `{ "echo": true }`: submits what it received: system prompt, prompt text, prompt count, model, effort, MCP servers
  * - `{ "sleep": ms }`: waits, unless the prompt is cancelled first
  * - `{ "call": {...} }`: a completed tool call with this raw input and no adapter metadata
  * - `{ "usageLimit": true }`: fails the prompt with the error codex-acp sends when the subscription's usage limit is hit
@@ -36,6 +36,7 @@ let nextId = 1000;
 let system: string | null = null;
 /** The variables the client declared for the e2e MCP server. */
 let e2eEnv: Record<string, string> = {};
+let mcpServers: { name: string; command: string; args: string[]; env: string[] }[] = [];
 let model = 'default';
 let effort = 'default';
 let mode = 'agent';
@@ -101,7 +102,7 @@ async function play(actions: Action[], text: string): Promise<string> {
       });
       update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' });
     }
-    if (action.echo) submit({ system, prompt: text, prompts, model, effort, mode, e2eEnv }, claudeMeta);
+    if (action.echo) submit({ system, prompt: text, prompts, model, effort, mode, e2eEnv, mcpServers }, claudeMeta);
     if (action.edit !== undefined) {
       const toolCallId = `edit-${nextId++}`;
       const toolCall = { toolCallId, title: `Edit ${action.edit}`, kind: 'edit', status: 'pending' };
@@ -149,7 +150,18 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
     case 'session/new': {
       const prompt = params.systemPrompt as { content?: { text: string }[] } | undefined;
       system = prompt?.content?.map((block) => block.text).join('\n') ?? null;
-      const servers = (params.mcpServers ?? []) as { name: string; env?: { name: string; value: string }[] }[];
+      const servers = (params.mcpServers ?? []) as {
+        name: string;
+        command: string;
+        args?: string[];
+        env?: { name: string; value: string }[];
+      }[];
+      mcpServers = servers.map((server) => ({
+        name: server.name,
+        command: server.command,
+        args: server.args ?? [],
+        env: (server.env ?? []).map((v) => v.name),
+      }));
       e2eEnv = Object.fromEntries(
         (servers.find((server) => server.name === 'e2e')?.env ?? []).map((v) => [v.name, v.value]),
       );

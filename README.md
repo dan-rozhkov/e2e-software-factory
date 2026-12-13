@@ -32,8 +32,8 @@ flowchart LR
 
 Every agent signs in to Codex with one ChatGPT subscription (or `OPENAI_API_KEY`); these models are ones a ChatGPT subscription offers. Every agent can run on another runtime or model: see [Agent runtimes](#agent-runtimes).
 
-- **Proof gate.** The factory runs `pnpm lint` (oxlint), `pnpm fmt:check` (oxfmt), and `pnpm typecheck` itself, and requires a changed e2e test and at least one screenshot or recording before it opens a pull request. When the merger answers `merge`, the factory itself merges: it refuses any commit except the one the reviewer approved, refuses on any failed check, and waits for pending checks and for every name in `limits.requiredChecks`. A refusal goes back to the merger, up to three times.
-- **Adversarial review.** After the checks, the reviewer treats tests that assert nothing, assert only the starting state, or would pass without the change as blocking. Then it runs `pnpm test:e2e:explore --changed-since origin/<base>` (the `e2e.exploreCommand` in [`factory.config.ts`](factory.config.ts)), which drives the app through what the branch changed: edge inputs, empty states, reloads, and flows the tests missed. A confirmed defect in the changed behavior blocks the merge.
+- **Proof gate.** The factory runs `pnpm lint` (oxlint), `pnpm fmt:check` (oxfmt), and `pnpm typecheck` itself, and requires a changed test and at least one screenshot or recording before it opens a pull request. When the merger answers `merge`, the factory itself merges: it refuses any commit except the one the reviewer approved, refuses on any failed check, and waits for pending checks and for every name in `limits.requiredChecks`. A refusal goes back to the merger, up to three times.
+- **Adversarial review.** After the checks, the reviewer treats tests that assert nothing, assert only the starting state, or would pass without the change as blocking. Then it runs `pnpm test:e2e:explore --changed-since origin/<base>` (the active tool's `exploreCommand` under `testing` in [`factory.config.ts`](factory.config.ts)), which drives the app through what the branch changed: edge inputs, empty states, reloads, and flows the tests missed. A confirmed defect in the changed behavior blocks the merge.
 - **Review loop.** When the reviewer requests changes, the factory sends its summary, every check with its result, and every finding (severity, `path:line`, body) to the implementer's own session ([`fix-review.md`](factory/prompts/implementer/fix-review.md)), runs the checks again, and starts a new review round. Retry limits live in [`factory.config.ts`](factory.config.ts).
 - **Any ACP agent, in a sandbox you run.** Each agent is a coding agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (Claude Code, Codex, OpenCode, or any other), started inside a sandbox: a Docker container per agent by default ([`factory/src/sandbox/`](factory/src/sandbox)). The factory is the ACP client on the host: it holds the credentials, records the transcript, and answers permission requests ([`factory/src/agent.ts`](factory/src/agent.ts)). The planner and implementer share a sandbox; each review round and the merge get a fresh clone in a new one. Chromium runs inside the same sandbox as the app.
 - **No GitHub token in the sandbox.** Git that talks to GitHub runs on the host, in a mirror of the repository: the sandbox receives and hands back commits as git bundles, so no hook, profile, or process in it ever runs next to the token. No harness setting can forward a GitHub or Actions token to an agent. The merger only decides; the factory pushes and merges.
@@ -69,14 +69,25 @@ factory/prompts/
   implementer/  system.md  task.md  fix-checks.md  fix-review.md
   reviewer/     system.md  task.md
   merger/       system.md  task.md  retry.md
+  testing/      e2e/  browser-agent/
   e2e-verifier.md
 ```
 
 - `system.md` is the agent's system prompt, appended to its runtime's own. Its frontmatter sets `harness`, `model`, `effort`, `timeoutMs`, and `readOnly` (edit permissions are refused, and anything left in the working tree is discarded).
 - The other files are the task the agent receives. `{{issue.title}}`-style placeholders are filled in at run time; an unknown placeholder fails the run instead of sending an empty string.
+- `testing/<tool>/` holds what the prompts say about the testing tool: which MCP server, skill, and commands to use. `{{testing.<file>}}` in a prompt inserts a file from the active tool's folder, and `{{testing.liveCommand}}`-style values come from `testing` in `factory.config.ts`.
 - [`e2e-verifier.md`](factory/prompts/e2e-verifier.md) is the system prompt of the agent inside e2e tests, and its frontmatter picks the provider: `acp-codex` (default, with `gpt-6.2-sol`), `acp-claude`, `anthropic`, or `openai-compatible` with `baseUrl`, `model`, and `apiKeyEnv`. `E2E_VERIFIER_PROVIDER` (and `E2E_VERIFIER_MODEL`) override the provider for one machine or job. [`e2e.config.ts`](e2e.config.ts) reads it.
 
-Pipeline settings (labels, sandbox driver and image, harnesses, checks, retry limits) live in [`factory.config.ts`](factory.config.ts).
+Pipeline settings (labels, sandbox driver and image, harnesses, checks, testing tool, retry limits) live in [`factory.config.ts`](factory.config.ts).
+
+### Testing tool
+
+`testing.tool` in `factory.config.ts` picks how agents test the app, and `FACTORY_TESTING` overrides it for one run (a repository variable in GitHub Actions):
+
+- `e2e` (default): e2e.dev tests in `tests/*.e2e.ts`, the `e2e` MCP server, and the e2e verifier.
+- `browser-agent`: Vitest tests in `tests/**/*.test.ts` with @sideform/browser-agent, the `browser` MCP server, `pnpm test:agent:live` and `pnpm test:agent:explore`. Its model signs in with `OPENROUTER_API_KEY` (or `BROWSER_AGENT_API_KEY` and `BROWSER_AGENT_BASE_URL`); `BROWSER_AGENT_MODEL` picks the model.
+
+Each tool lists its commands, MCP server, skill, cache, artifacts, the variables the implementer and reviewer get, and its prompt fragments.
 
 ### Issue labels
 
@@ -159,7 +170,7 @@ pnpm factory traces     # browse the traces
 
 ## End-to-end tests
 
-The todo app's tests are [`tests/todos.e2e.ts`](tests/todos.e2e.ts) (adding, completing, and deleting todos) and [`tests/remaining.e2e.ts`](tests/remaining.e2e.ts) (the remaining count). They drive the page with `agent.act` steps that the e2e verifier runs, and check the result with exact locators. [`tests/factory-agents.e2e.ts`](tests/factory-agents.e2e.ts), [`tests/factory-harness.e2e.ts`](tests/factory-harness.e2e.ts), [`tests/factory-acp.e2e.ts`](tests/factory-acp.e2e.ts), and [`tests/factory-merge.e2e.ts`](tests/factory-merge.e2e.ts) check the factory itself without a browser: agent settings and sign-in, the ACP runner against a scripted fake agent, the reviewer task, the merger, and the merge gate. [`tests/readme.e2e.ts`](tests/readme.e2e.ts) checks this README's outline, links, and images.
+The todo app's tests are [`tests/todos.e2e.ts`](tests/todos.e2e.ts) (adding, completing, and deleting todos) and [`tests/remaining.e2e.ts`](tests/remaining.e2e.ts) (the remaining count). They drive the page with `agent.act` steps that the e2e verifier runs, and check the result with exact locators. [`tests/factory-agents.e2e.ts`](tests/factory-agents.e2e.ts), [`tests/factory-harness.e2e.ts`](tests/factory-harness.e2e.ts), [`tests/factory-acp.e2e.ts`](tests/factory-acp.e2e.ts), [`tests/factory-merge.e2e.ts`](tests/factory-merge.e2e.ts), and [`tests/factory-testing.e2e.ts`](tests/factory-testing.e2e.ts) check the factory itself without a browser: agent settings and sign-in, the ACP runner against a scripted fake agent, the reviewer task, the merger, the merge gate, and the testing tool switch. [`tests/readme.e2e.ts`](tests/readme.e2e.ts) checks this README's outline, links, and images.
 
 Locally, Chromium runs on your machine. Install it once (add `--with-deps` on a bare Linux machine), then run the suite:
 
@@ -190,8 +201,8 @@ To run the suite the way the agents do, with the app and Chromium in a sandbox, 
 | `pnpm factory watch`       | Pick up open issues labeled `factory`, one at a time                                      |
 | `pnpm factory traces`      | Browse the traces of every run on port 4400                                               |
 | `pnpm factory template`    | Build the Docker sandbox image with every harness installed                               |
-| `pnpm factory doctor`      | Check the sandbox, each agent's runtime and sign-in, the verifier, and the repository     |
-| `pnpm factory smoke`       | Run this checkout's e2e suite in a sandbox, as the agents do                              |
+| `pnpm factory doctor`      | Check the sandbox, each agent's runtime and sign-in, the testing tool, and the repository |
+| `pnpm factory smoke`       | Run this checkout's test suite live in a sandbox, as the agents do                        |
 | `pnpm factory cleanup`     | Remove sandbox containers a stopped run left behind                                       |
 
 <a href="https://e2e.com">

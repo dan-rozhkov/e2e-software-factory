@@ -1,0 +1,3 @@
+- `APP_URL` is where the app under test is reachable. The e2e config starts the dev server on its own when a test or an MCP session needs it.
+- You have the `e2e` MCP server: a live session on the running app with screenshots, recordings, and test lines.
+- Agent steps in e2e tests (`agent.act`, `agent.assert`) run on the e2e verifier configured in `e2e.config.ts`. Its system prompt lives in `factory/prompts/e2e-verifier.md`.

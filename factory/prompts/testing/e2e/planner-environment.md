@@ -1,0 +1,1 @@
+- The app runs with the e2e config at the repository root. Read `AGENTS.md`, `CLAUDE.md`, `e2e.config.ts`, `package.json`, and the existing tests under `tests/` before you plan.
