@@ -9,7 +9,7 @@ import type {
 import { AcpConnection } from './acp/connection.ts';
 import { lastJsonBlock, metaOf, RESULT_SERVER, RESULT_TOOL, submittedArguments } from './acp/result.ts';
 import { validate, type JsonSchema } from './acp/schema-check.ts';
-import type { FactoryConfig } from './config.ts';
+import { testingTool, type FactoryConfig } from './config.ts';
 import { harnessEnv, harnessFiles, resolveHarness } from './harness.ts';
 import type { AgentPrompt } from './prompts.ts';
 import type { StageTrace, TranscriptEntry } from './trace/recorder.ts';
@@ -132,6 +132,7 @@ export class AgentSession {
   }): Promise<AgentSession> {
     const { agent, workspace, config, stage, schema } = options;
     const harness = resolveHarness(config, agent);
+    const { mcp } = testingTool(config);
     const files = harnessFiles(harness);
     for (const file of files) await workspace.writeFile(file.to, file.content);
 
@@ -179,13 +180,13 @@ export class AgentSession {
       const created = await connection.request<NewSessionResponse>('session/new', {
         cwd: workspace.repoDir,
         mcpServers: [
-          // A live session on the app: screenshots, recordings, and test lines. Some agents (Codex) start
-          // MCP servers with an almost empty environment, so the app's address, the verifier's
-          // credentials, and the telemetry opt-out are declared here, not inherited.
+          // The testing tool's live session on the app (`e2e`, or `browser` for browser-agent). Some agents
+          // (Codex) start MCP servers with an almost empty environment, so the app's address, the testing
+          // model's credentials, and the telemetry opt-out are declared here, not inherited.
           {
-            name: 'e2e',
-            command: 'pnpm',
-            args: ['exec', 'e2e', 'mcp'],
+            name: mcp.name,
+            command: mcp.command,
+            args: mcp.args,
             env: Object.entries(options.env).map(([name, value]) => ({ name, value })),
           },
           {
@@ -521,7 +522,7 @@ function toolOutput(content: ToolCallContent[]): unknown {
 /**
  * Runs one agent task. Without `session`, starts the role's harness in the workspace and opens a
  * session; with one, continues it. `extraEnv` adds variables to a new agent process, such as the
- * app's URL and the e2e verifier's credentials.
+ * app's URL and the testing tool's credentials.
  */
 export async function runAgent<T>(options: {
   agent: AgentPrompt;

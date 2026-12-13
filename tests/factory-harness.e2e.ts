@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { test, expect } from 'e2e';
 import { harnessEnv, resolveHarness, signIn } from '../factory/src/harness.ts';
 import { loadAgentPrompt } from '../factory/src/prompts.ts';
+import { promptVars } from '../factory/src/testing.ts';
 import { verifierEnv, verifierSettings } from '../factory/src/verifier.ts';
 import factoryConfig from '../factory.config.ts';
 
@@ -58,6 +59,8 @@ test.describe('harness env', { tags: ['factory'] }, () => {
 });
 
 test.describe('agent settings', { tags: ['factory'] }, () => {
+  const vars = promptVars(factoryConfig, {});
+
   test('every role runs on Codex by default, on models a ChatGPT subscription offers', () => {
     const models = {
       planner: 'gpt-6.2-sol',
@@ -66,7 +69,7 @@ test.describe('agent settings', { tags: ['factory'] }, () => {
       merger: 'gpt-6.2-sol',
     };
     for (const role of ['planner', 'implementer', 'reviewer', 'merger'] as const) {
-      const agent = loadAgentPrompt(role);
+      const agent = loadAgentPrompt(role, vars);
 
       expect(agent.harness).toBe('codex');
       expect(agent.model).toBe(models[role]);
@@ -75,10 +78,10 @@ test.describe('agent settings', { tags: ['factory'] }, () => {
   });
 
   test('only the planner is read-only', () => {
-    expect(loadAgentPrompt('planner').readOnly).toBe(true);
-    expect(loadAgentPrompt('implementer').readOnly).toBeFalsy();
-    expect(loadAgentPrompt('reviewer').readOnly).toBeFalsy();
-    expect(loadAgentPrompt('merger').readOnly).toBeFalsy();
+    expect(loadAgentPrompt('planner', vars).readOnly).toBe(true);
+    expect(loadAgentPrompt('implementer', vars).readOnly).toBeFalsy();
+    expect(loadAgentPrompt('reviewer', vars).readOnly).toBeFalsy();
+    expect(loadAgentPrompt('merger', vars).readOnly).toBeFalsy();
   });
 
   test('a role naming an unknown harness fails with the names it could use', () => {

@@ -29,11 +29,15 @@ export function splitFrontmatter(text: string): { data: Record<string, unknown>;
   return { data: (parse(match[1]!) as Record<string, unknown>) ?? {}, body: text.slice(match[0].length).trim() };
 }
 
-export function loadAgentPrompt(name: AgentName): AgentPrompt {
+/**
+ * Loads `factory/prompts/<agent>/system.md`. Its body takes the same `{{...}}` placeholders as a
+ * task, such as `{{testing.implementer-environment}}`; `vars` comes from `promptVars()`.
+ */
+export function loadAgentPrompt(name: AgentName, vars: Record<string, unknown>): AgentPrompt {
   const file = resolve(PROMPTS_DIR, name, 'system.md');
   const { data, body } = splitFrontmatter(readFileSync(file, 'utf8'));
   if (typeof data.harness !== 'string') throw new Error(`${file}: frontmatter needs a \`harness\``);
-  return { ...(data as AgentSettings), name, system: body };
+  return { ...(data as AgentSettings), name, system: renderTemplate(body, vars, file) };
 }
 
 /**
@@ -44,8 +48,12 @@ export function loadAgentPrompt(name: AgentName): AgentPrompt {
 export function renderTask(name: AgentName, template: string, vars: Record<string, unknown>): string {
   const file = resolve(PROMPTS_DIR, name, `${template}.md`);
   if (!existsSync(file)) throw new Error(`Missing prompt template ${file}`);
-  const { body } = splitFrontmatter(readFileSync(file, 'utf8'));
-  return body.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_match, path: string) => {
+  return renderTemplate(splitFrontmatter(readFileSync(file, 'utf8')).body, vars, file);
+}
+
+/** Replaces each `{{path}}` in `text` with its value in `vars`; `file` names the template in errors. */
+export function renderTemplate(text: string, vars: Record<string, unknown>, file: string): string {
+  return text.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_match, path: string) => {
     let value: unknown = vars;
     for (const key of path.split('.')) value = (value as Record<string, unknown> | undefined)?.[key];
     if (value === undefined || value === null) throw new Error(`${file}: no value for {{${path}}}`);

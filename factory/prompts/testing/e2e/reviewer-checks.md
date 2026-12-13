@@ -1,0 +1,1 @@
+Run every static check and the whole e2e suite with `--no-cache`, so the e2e verifier checks every agent step live instead of replaying a recording. Record each result in `checks` before you go on: later steps write their own reports into `.e2e/`.

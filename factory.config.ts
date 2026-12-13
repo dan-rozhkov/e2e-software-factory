@@ -45,10 +45,42 @@ export default defineFactoryConfig({
     format: 'pnpm fmt:check',
     typecheck: 'pnpm typecheck',
   },
-  e2e: {
-    command: 'pnpm test:e2e',
-    exploreCommand: 'pnpm test:e2e:explore',
+  // How agents test the app. `e2e` runs the e2e.dev runner; `browser-agent` runs Vitest with
+  // @sideform/browser-agent. FACTORY_TESTING=e2e|browser-agent overrides `tool` for one run.
+  testing: {
+    tool: 'e2e',
     appPort: 5173,
+    tools: {
+      e2e: {
+        label: 'e2e',
+        command: 'pnpm test:e2e',
+        liveCommand: 'pnpm test:e2e --no-cache',
+        exploreCommand: 'pnpm test:e2e:explore',
+        testFiles: 'tests/*.e2e.ts',
+        mcp: { name: 'e2e', command: 'pnpm', args: ['exec', 'e2e', 'mcp'] },
+        skill: '.agents/skills/e2e/SKILL.md',
+        cacheDir: '.e2e/cache',
+        artifacts: ['.e2e/report.json', '.e2e/results', '.e2e/summary.md'],
+        // Agent steps run on the e2e verifier, which signs in with the credentials of its provider.
+        env: [],
+        verifier: true,
+        prompts: 'factory/prompts/testing/e2e',
+      },
+      'browser-agent': {
+        label: 'browser',
+        command: 'pnpm test:agent',
+        liveCommand: 'pnpm test:agent:live',
+        exploreCommand: 'pnpm test:agent:explore',
+        testFiles: 'tests/**/*.test.ts',
+        mcp: { name: 'browser', command: 'pnpm', args: ['exec', 'browser-agent-mcp'] },
+        skill: '.agents/skills/browser-agent/SKILL.md',
+        cacheDir: '.browser-agent/cache',
+        artifacts: ['.browser-agent/results'],
+        // The model behind agent steps: an OpenRouter key, or any OpenAI-compatible endpoint.
+        env: ['OPENROUTER_API_KEY', 'BROWSER_AGENT_*'],
+        prompts: 'factory/prompts/testing/browser-agent',
+      },
+    },
   },
   limits: {
     checkAttempts: 3,

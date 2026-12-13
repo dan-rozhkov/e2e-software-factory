@@ -1,0 +1,1 @@
+- The app's tests are Vitest files (`{{testing.testFiles}}`) that drive it in a browser with @sideform/browser-agent. Read `AGENTS.md`, `CLAUDE.md`, `package.json`, `{{testing.skill}}`, and the existing tests under `tests/` before you plan.

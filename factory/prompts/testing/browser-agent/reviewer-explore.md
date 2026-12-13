@@ -1,0 +1,1 @@
+Run the explore command from your task (`{{testing.exploreCommand}} --changed-since origin/<base>`). It plans flows through the branch's change, runs them in the browser, and writes `.browser-agent/results/explore/report.md`: read it. Exit code 1 means it found a defect, 2 that it could not run. Add your own `{{testing.mcp}}` MCP session for anything it leaves out.

@@ -12,6 +12,9 @@
     "check": "pnpm lint && pnpm fmt:check && pnpm typecheck",
     "test:e2e": "e2e run",
     "test:e2e:explore": "e2e explore",
+    "test:agent": "vitest run",
+    "test:agent:live": "BROWSER_AGENT_CACHE=off vitest run",
+    "test:agent:explore": "browser-agent-explore",
     "factory": "node factory/src/cli.ts"
   },
   "devDependencies": {

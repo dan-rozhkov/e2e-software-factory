@@ -1,11 +1,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join, posix } from 'node:path';
 import { runAgent, type AgentError, type AgentSession } from './agent.ts';
-import type { FactoryConfig } from './config.ts';
+import { testingTool, type FactoryConfig } from './config.ts';
 import type { GitHub, Issue } from './github.ts';
-import { harnessFiles } from './harness.ts';
 import { loadAgentPrompt, renderTask, type AgentName } from './prompts.ts';
-import { verifierEnv, verifierFiles, verifierSettings } from './verifier.ts';
+import { promptVars, testingCredentials } from './testing.ts';
 import { shellQuote, tail, Workspace } from './workspace.ts';
 import {
   implementationSchema,
@@ -331,7 +330,6 @@ export class Factory {
         baseBranch: this.config.baseBranch,
         evidenceDir: EVIDENCE_DIR,
         checks: renderChecks(this.config),
-        e2eCommand: this.config.e2e.command,
         resume: this.resumed
           ? 'An earlier run stopped partway through this issue. Its unfinished work is already in the working tree: read `git status` and `git diff` first, keep what is right, and finish the job.'
           : '',
@@ -340,7 +338,7 @@ export class Factory {
     this.implementerSession = session;
     this.implementation = output;
     stage.end('passed', { output, sessionId, summary: output.summary });
-    await this.collectE2eArtifacts(this.workspace!, stage);
+    await this.collectTestArtifacts(this.workspace!, stage);
     await this.gate();
   }
 
@@ -396,10 +394,11 @@ export class Factory {
       .split('\n')
       .map((line) => line.replace(/^.. /, '').trim())
       .filter(Boolean);
-    if (implementation.tests.length === 0) problems.push('No e2e test proves the change. Add one under tests/.');
+    const label = testingTool(this.config).label;
+    if (implementation.tests.length === 0) problems.push(`No ${label} test proves the change. Add one under tests/.`);
     for (const test of implementation.tests) {
       if (!changed.some((path) => path === test.file))
-        problems.push(`The e2e test file ${test.file} was not added or changed.`);
+        problems.push(`The ${label} test file ${test.file} was not added or changed.`);
     }
     if (!implementation.evidence.some((item) => item.kind === 'screenshot' || item.kind === 'video')) {
       problems.push(`No screenshot or video proves the change. Save them under ${EVIDENCE_DIR}/.`);
@@ -513,7 +512,7 @@ export class Factory {
           sessionId,
           summary: `${approved ? 'Approved' : 'Changes requested'}: ${output.summary}`,
         });
-        await this.collectE2eArtifacts(reviewWorkspace, stage);
+        await this.collectTestArtifacts(reviewWorkspace, stage);
         const evidence = await this.uploadEvidence(reviewWorkspace, output.evidence, `reviewer-${round}`, stage);
         await this.github.createReview(this.pullNumber!, {
           commitId: headSha,
@@ -542,7 +541,7 @@ export class Factory {
         );
         this.implementation = mergeImplementation(this.implementation!, fixed.output);
         fix.end('passed', { output: fixed.output, summary: fixed.output.summary });
-        await this.collectE2eArtifacts(this.workspace!, fix);
+        await this.collectTestArtifacts(this.workspace!, fix);
         await this.gate();
         await this.publish();
       } finally {
@@ -693,17 +692,17 @@ export class Factory {
     workspace: Workspace = this.workspace!,
   ) {
     try {
-      // The roles that run the e2e suite get the verifier's credentials; the planner and merger do not.
+      // The roles that run the tests get the testing tool's credentials; the planner and merger do not.
       let extraEnv: Record<string, string> = {};
       if (!session && (name === 'implementer' || name === 'reviewer')) {
-        const verifier = verifierSettings();
-        extraEnv = verifierEnv(verifier);
-        for (const file of harnessFiles({ files: verifierFiles(verifier) }))
-          await workspace.writeFile(file.to, file.content);
+        const credentials = testingCredentials(testingTool(this.config));
+        extraEnv = credentials.env;
+        for (const file of credentials.files) await workspace.writeFile(file.to, file.content);
       }
+      const shared = promptVars(this.config);
       return await this.runAgent<T>({
-        agent: loadAgentPrompt(name),
-        task: renderTask(name, template, vars),
+        agent: loadAgentPrompt(name, shared),
+        task: renderTask(name, template, { ...shared, ...vars }),
         workspace,
         config: this.config,
         stage,
@@ -719,16 +718,14 @@ export class Factory {
     }
   }
 
-  /** Copies the e2e report, traces, and videos of the latest run into the stage's artifacts. */
-  private async collectE2eArtifacts(workspace: Workspace, stage: StageTrace): Promise<void> {
+  /** Copies the testing tool's output of the latest run (reports, traces, videos) into the stage's artifacts. */
+  private async collectTestArtifacts(workspace: Workspace, stage: StageTrace): Promise<void> {
+    const tool = testingTool(this.config);
     try {
-      const copied = await workspace.download(
-        ['.e2e/report.json', '.e2e/results', '.e2e/summary.md'],
-        stage.artifactsDir,
-      );
-      if (copied) stage.addArtifacts([`artifacts/${stage.data.id}/.e2e`]);
+      const copied = await workspace.download(tool.artifacts, stage.artifactsDir);
+      if (copied) stage.addArtifacts(artifactRoots(tool.artifacts).map((root) => `artifacts/${stage.data.id}/${root}`));
     } catch (error) {
-      stage.log(`Could not copy e2e artifacts: ${(error as Error).message}`);
+      stage.log(`Could not copy ${tool.label} test artifacts: ${(error as Error).message}`);
     }
   }
 
@@ -878,19 +875,28 @@ function list(items: string[]): string {
 }
 
 /**
- * The commands the reviewer runs itself: the static checks, the e2e suite, and an
+ * The commands the reviewer runs itself: the static checks, the whole suite live, and an
  * exploration of what the branch changed since the base branch the reviewer fetched.
  */
-export function reviewerCommands(config: FactoryConfig): {
+export function reviewerCommands(
+  config: FactoryConfig,
+  env: Record<string, string | undefined> = process.env,
+): {
   checks: string;
-  e2eCommand: string;
-  e2eExploreCommand: string;
+  liveCommand: string;
+  exploreCommand: string;
 } {
+  const tool = testingTool(config, env);
   return {
     checks: renderChecks(config),
-    e2eCommand: config.e2e.command,
-    e2eExploreCommand: `${config.e2e.exploreCommand} --changed-since origin/${config.baseBranch}`,
+    liveCommand: tool.liveCommand,
+    exploreCommand: `${tool.exploreCommand} --changed-since origin/${config.baseBranch}`,
   };
+}
+
+/** The top folders of artifact paths, such as `.e2e` for `.e2e/results`, once each. */
+function artifactRoots(paths: string[]): string[] {
+  return [...new Set(paths.map((path) => path.split('/')[0]!))];
 }
 
 function renderChecks(config: FactoryConfig): string {

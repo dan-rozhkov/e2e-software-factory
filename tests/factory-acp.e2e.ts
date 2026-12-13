@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test as base, expect } from 'e2e';
 import { fileSecrets, runAgent, usageLimitReason, type AgentSession } from '../factory/src/agent.ts';
-import type { FactoryConfig } from '../factory/src/config.ts';
+import type { FactoryConfig, TestingToolName } from '../factory/src/config.ts';
 import type { AgentPrompt } from '../factory/src/prompts.ts';
 import { LocalSandbox } from '../factory/src/sandbox/local.ts';
 import { Telemetry } from '../factory/src/trace/otel.ts';
@@ -36,6 +36,7 @@ type Run = <T>(options: {
   session?: AgentSession;
   env?: Record<string, string>;
   limits?: Partial<FactoryConfig['limits']>;
+  testing?: TestingToolName;
 }) => Promise<{ output: T; session: AgentSession; stage: StageTrace; transcript: () => string }>;
 
 /** Runs the factory's ACP runner against the scripted fake agent in a local sandbox. */
@@ -55,13 +56,17 @@ const test = base.extend<{ run: Run }>({
     );
     const sessions: AgentSession[] = [];
     try {
-      await use(async ({ script, schema = anything, agent = {}, session, env = {}, limits = {} }) => {
+      await use(async ({ script, schema = anything, agent = {}, session, env = {}, limits = {}, testing }) => {
         const stage = trace.stage('agent');
         const result = await runAgent({
           agent: { name: 'implementer', harness: 'fake', system: 'SYS', ...agent },
           task: 'Do the task',
           workspace,
-          config: { ...config, limits: { ...config.limits, ...limits } },
+          config: {
+            ...config,
+            limits: { ...config.limits, ...limits },
+            testing: { ...config.testing, tool: testing ?? config.testing.tool },
+          },
           stage,
           schema,
           session,
@@ -127,6 +132,36 @@ test.describe('ACP runner', { tags: ['factory'] }, () => {
     expect(output.e2eEnv.APP_PORT).toMatch(/^\d+$/);
     expect(output.e2eEnv.OPENAI_API_KEY).toBe('sk-verifier-key');
     expect(output.e2eEnv.E2E_TELEMETRY_DISABLED).toBe('1');
+  });
+
+  test('the e2e tool gives agents the e2e MCP server', async ({ run }) => {
+    const { output } = await run<{ mcpServers: { name: string; command: string; args: string[] }[] }>({
+      script: [[{ echo: true }]],
+      testing: 'e2e',
+    });
+
+    const names = output.mcpServers.map((server) => server.name);
+    expect(names).toContain('e2e');
+    expect(names).not.toContain('browser');
+    expect(output.mcpServers.find((server) => server.name === 'e2e')?.args).toEqual(['exec', 'e2e', 'mcp']);
+  });
+
+  test('the browser-agent tool gives agents the browser MCP server with the app’s address and the model’s key', async ({
+    run,
+  }) => {
+    const { output } = await run<{ mcpServers: { name: string; command: string; args: string[]; env: string[] }[] }>({
+      script: [[{ echo: true }]],
+      testing: 'browser-agent',
+      env: { OPENROUTER_API_KEY: 'sk-or-test' },
+    });
+
+    const names = output.mcpServers.map((server) => server.name);
+    expect(names).toContain('browser');
+    expect(names).not.toContain('e2e');
+    const browser = output.mcpServers.find((server) => server.name === 'browser')!;
+    expect([browser.command, ...browser.args]).toEqual(['pnpm', 'exec', 'browser-agent-mcp']);
+    expect(browser.env).toContain('APP_URL');
+    expect(browser.env).toContain('OPENROUTER_API_KEY');
   });
 
   test('stops once a usage limit outlasts usageLimitWaitMs', async ({ run }) => {

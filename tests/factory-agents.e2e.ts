@@ -5,6 +5,7 @@ import type { FactoryConfig } from '../factory/src/config.ts';
 import type { CheckSummary, GitHub, Issue, PullRequest } from '../factory/src/github.ts';
 import { evidencePath, Factory, renderReview, reviewerCommands } from '../factory/src/pipeline.ts';
 import { loadAgentPrompt, renderTask } from '../factory/src/prompts.ts';
+import { promptVars } from '../factory/src/testing.ts';
 import type { Sandbox } from '../factory/src/sandbox/index.ts';
 import type { Implementation, Plan, Review } from '../factory/src/schemas.ts';
 import { mergeWhenReady, type MergeState } from '../factory/src/tools.ts';
@@ -44,7 +45,18 @@ test.describe('reviewer task', { tags: ['factory'] }, () => {
     ...factoryConfig,
     baseBranch: 'release/2.x',
     checks: { lint: 'pnpm lint:strict', types: 'pnpm types' },
-    e2e: { ...factoryConfig.e2e, command: 'pnpm suite', exploreCommand: 'pnpm probe:changed' },
+    testing: {
+      ...factoryConfig.testing,
+      tool: 'e2e',
+      tools: {
+        ...factoryConfig.testing.tools,
+        e2e: {
+          ...factoryConfig.testing.tools.e2e,
+          liveCommand: 'pnpm suite --no-cache',
+          exploreCommand: 'pnpm probe:changed',
+        },
+      },
+    },
   };
 
   test('renders the checks, the uncached suite, and explore scoped to the actual base branch', () => {
@@ -57,7 +69,7 @@ test.describe('reviewer task', { tags: ['factory'] }, () => {
       round: 1,
       previousReview: '(this is the first review)',
       evidenceDir: 'evidence',
-      ...reviewerCommands(config),
+      ...reviewerCommands(config, {}),
     });
     const suite = task.indexOf('`pnpm suite --no-cache`');
     const explore = task.indexOf('`pnpm probe:changed --changed-since origin/release/2.x`');
@@ -69,14 +81,14 @@ test.describe('reviewer task', { tags: ['factory'] }, () => {
   });
 
   test('the default config explores with pnpm test:e2e:explore against origin/main', () => {
-    const commands = reviewerCommands(factoryConfig);
+    const commands = reviewerCommands(factoryConfig, {});
 
-    expect(commands.e2eCommand).toBe('pnpm test:e2e');
-    expect(commands.e2eExploreCommand).toBe('pnpm test:e2e:explore --changed-since origin/main');
+    expect(commands.liveCommand).toBe('pnpm test:e2e --no-cache');
+    expect(commands.exploreCommand).toBe('pnpm test:e2e:explore --changed-since origin/main');
   });
 
   test('reviewer instructions audit proof, review the diff, then explore adversarially', () => {
-    const system = loadAgentPrompt('reviewer').system;
+    const system = loadAgentPrompt('reviewer', promptVars(factoryConfig, {})).system;
     const step = (title: string) => system.indexOf(`**${title}`);
 
     expect(step('Run the checks yourself.')).toBeGreaterThan(-1);
@@ -467,7 +479,7 @@ test.describe('publish', { tags: ['factory'] }, () => {
 
 test.describe('workflow change guidance', { tags: ['factory', 'docs'] }, () => {
   test('the planner prefers the existing factory command over an unnecessary workflow edit', () => {
-    const system = loadAgentPrompt('planner').system;
+    const system = loadAgentPrompt('planner', promptVars(factoryConfig, {})).system;
     const section = system.slice(system.indexOf("# Changes to the factory's own workflow"));
 
     expect(section).toContain('Workflows write permission');

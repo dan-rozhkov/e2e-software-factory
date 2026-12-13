@@ -1,0 +1,3 @@
+- At least one **screenshot** of the finished feature: open the app in a `{{testing.mcp}}` MCP session, walk to the result, and call `save_screenshot({ path: "evidence/<name>.png" })`.
+- A **recording** of the main flow when the change is interactive and the `{{testing.mcp}}` MCP server offers `start_recording` and `stop_recording`. Copy the video file into `evidence/`.
+- Optionally, a screenshot or report from `.browser-agent/results/` of your last test run.

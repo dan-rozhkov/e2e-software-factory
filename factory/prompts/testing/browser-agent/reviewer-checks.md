@@ -1,0 +1,1 @@
+Run every static check and the whole suite live with `{{testing.liveCommand}}`, so every agent step runs on the model instead of replaying the cache. Record each result in `checks` before you go on: the explore run writes its own report into `.browser-agent/results/`.

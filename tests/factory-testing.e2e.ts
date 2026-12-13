@@ -1,0 +1,167 @@
+import { test, expect } from 'e2e';
+import { testingTool } from '../factory/src/config.ts';
+import { reviewerCommands } from '../factory/src/pipeline.ts';
+import { loadAgentPrompt, renderTask, type AgentName } from '../factory/src/prompts.ts';
+import { promptVars, testingCredentials } from '../factory/src/testing.ts';
+import factoryConfig from '../factory.config.ts';
+
+function failure(run: () => unknown): string {
+  try {
+    run();
+  } catch (error) {
+    return (error as Error).message;
+  }
+  return 'no error';
+}
+
+const e2e = {};
+const browserAgent = { FACTORY_TESTING: 'browser-agent' };
+
+/** Every system prompt and task template, rendered for the tool `env` picks. */
+function renderAll(env: Record<string, string>): Record<string, string> {
+  const vars = promptVars(factoryConfig, env);
+  const issue = { number: 42, title: 'Add a filter', body: 'Filter the todos.' };
+  const tasks: [AgentName, string, Record<string, unknown>][] = [
+    ['planner', 'task', { issue, discussion: '(none)', baseBranch: 'main' }],
+    [
+      'implementer',
+      'task',
+      {
+        issue,
+        plan: 'The plan.',
+        branch: 'factory/42',
+        baseBranch: 'main',
+        evidenceDir: 'evidence',
+        checks: '- `pnpm lint`',
+        resume: '',
+      },
+    ],
+    ['implementer', 'fix-checks', { problems: 'lint failed' }],
+    ['implementer', 'fix-review', { review: 'Changes requested' }],
+    [
+      'reviewer',
+      'task',
+      {
+        issue,
+        plan: 'The plan.',
+        implementation: { summary: 'Added a filter.' },
+        baseBranch: 'main',
+        headSha: 'abc1234',
+        round: 1,
+        previousReview: '(this is the first review)',
+        evidenceDir: 'evidence',
+        ...reviewerCommands(factoryConfig, env),
+      },
+    ],
+    [
+      'merger',
+      'task',
+      {
+        pullNumber: 7,
+        branch: 'factory/42',
+        baseBranch: 'main',
+        approvedSha: 'abc1234',
+        status: '{}',
+        checks: '- `pnpm lint`',
+      },
+    ],
+    ['merger', 'retry', { refusal: 'not mergeable', status: '{}' }],
+  ];
+  const rendered: Record<string, string> = {};
+  for (const role of ['planner', 'implementer', 'reviewer', 'merger'] as const)
+    rendered[`${role}/system`] = loadAgentPrompt(role, vars).system;
+  for (const [role, template, taskVars] of tasks)
+    rendered[`${role}/${template}`] = renderTask(role, template, { ...vars, ...taskVars });
+  return rendered;
+}
+
+test.describe('testing tool switch', { tags: ['factory'] }, () => {
+  test('the factory tests with e2e by default', () => {
+    const tool = testingTool(factoryConfig, {});
+
+    expect(factoryConfig.testing.tool).toBe('e2e');
+    expect(tool.name).toBe('e2e');
+    expect(tool.mcp.name).toBe('e2e');
+    expect(testingTool(factoryConfig, { FACTORY_TESTING: '' }).name).toBe('e2e');
+  });
+
+  test('FACTORY_TESTING switches to browser-agent without editing the config', () => {
+    const tool = testingTool(factoryConfig, browserAgent);
+
+    expect(tool.name).toBe('browser-agent');
+    expect(tool.mcp).toEqual({ name: 'browser', command: 'pnpm', args: ['exec', 'browser-agent-mcp'] });
+    expect(reviewerCommands(factoryConfig, browserAgent)).toEqual({
+      checks: '- `pnpm lint`\n- `pnpm fmt:check`\n- `pnpm typecheck`',
+      liveCommand: 'pnpm test:agent:live',
+      exploreCommand: 'pnpm test:agent:explore --changed-since origin/main',
+    });
+  });
+
+  test('an unknown FACTORY_TESTING value fails and names the tools it could be', () => {
+    expect(failure(() => testingTool(factoryConfig, { FACTORY_TESTING: 'playwright' }))).toBe(
+      'FACTORY_TESTING must be one of e2e, browser-agent, not "playwright"',
+    );
+    expect(failure(() => promptVars(factoryConfig, { FACTORY_TESTING: 'playwright' }))).toContain('FACTORY_TESTING');
+    expect(failure(() => testingTool({ testing: { ...factoryConfig.testing, tool: 'cypress' as 'e2e' } }, {}))).toBe(
+      'testing.tool in factory.config.ts must be one of e2e, browser-agent, not "cypress"',
+    );
+  });
+
+  test('browser-agent forwards its model settings and nothing of the e2e verifier', () => {
+    const source = {
+      OPENROUTER_API_KEY: 'sk-or',
+      BROWSER_AGENT_MODEL: 'deepseek/deepseek-v4.1-flash',
+      OPENAI_API_KEY: 'sk-openai',
+      GITHUB_TOKEN: 'ghs_secret',
+    };
+    const credentials = testingCredentials(testingTool(factoryConfig, browserAgent), source);
+
+    expect(credentials.env).toEqual({
+      OPENROUTER_API_KEY: 'sk-or',
+      BROWSER_AGENT_MODEL: 'deepseek/deepseek-v4.1-flash',
+    });
+    expect(credentials.files).toEqual([]);
+  });
+
+  test('every prompt renders without a leftover placeholder for both tools', () => {
+    for (const env of [e2e, browserAgent]) {
+      for (const [name, text] of Object.entries(renderAll(env))) {
+        expect(text, `${name} (${testingTool(factoryConfig, env).name})`).not.toContain('{{');
+        expect(text.length, name).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  test('browser-agent prompts send agents to the browser MCP server, the Vitest suite, and its skill', () => {
+    const prompts = renderAll(browserAgent);
+    const all = Object.values(prompts).join('\n');
+
+    expect(prompts['implementer/system']).toContain('`pnpm test:agent:live`');
+    expect(prompts['implementer/system']).toContain('You have the `browser` MCP server');
+    expect(prompts['implementer/system']).toContain('save_screenshot({ path: "evidence/<name>.png" })');
+    expect(prompts['implementer/system']).toContain('`.browser-agent/cache/`');
+    expect(prompts['implementer/task']).toContain('`pnpm test:agent:live`');
+    expect(prompts['reviewer/system']).toContain('`pnpm test:agent:live`');
+    expect(prompts['reviewer/system']).toContain('.browser-agent/results/explore/report.md');
+    expect(prompts['reviewer/task']).toContain('- `pnpm test:agent:live`');
+    expect(prompts['reviewer/task']).toContain('`pnpm test:agent:explore --changed-since origin/main`');
+    expect(all).toContain('.agents/skills/browser-agent/SKILL.md');
+    expect(all).not.toContain('.agents/skills/e2e');
+    expect(all).not.toContain('--no-cache');
+    expect(all).not.toContain('e2e.config.ts');
+  });
+
+  test('e2e prompts keep the e2e skill, the uncached run, and the e2e MCP server', () => {
+    const prompts = renderAll(e2e);
+    const all = Object.values(prompts).join('\n');
+
+    expect(prompts['implementer/system']).toContain('`.agents/skills/e2e/SKILL.md`');
+    expect(prompts['implementer/system']).toContain('You have the `e2e` MCP server');
+    expect(prompts['implementer/task']).toContain('`pnpm test:e2e --no-cache`');
+    expect(prompts['reviewer/system']).toContain('the whole e2e suite with `--no-cache`');
+    expect(prompts['reviewer/task']).toContain('- `pnpm test:e2e --no-cache`');
+    expect(prompts['reviewer/task']).toContain('`pnpm test:e2e:explore --changed-since origin/main`');
+    expect(all).not.toContain('browser-agent');
+    expect(all).not.toContain('test:agent');
+  });
+});
