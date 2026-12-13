@@ -46,3 +46,125 @@ describe('todos', () => {
     await expect.poll(() => page.getByRole('list', { name: 'Todos' }).getByRole('listitem').count()).toBe(0);
   });
 });
+
+describe('Clear completed', () => {
+  const open = 'Book the venue';
+  const completed = 'Write the release notes';
+  const otherOpen = 'Order the snacks';
+  const otherCompleted = 'Send the invitations';
+  const addTodo = 'Add a todo named {title}';
+  const markDone = 'Mark {title} as done';
+  const clickClear = 'Click the {button} button';
+  const clearOptions = { name: 'Clear completed', exact: true };
+  const clearParams = { params: { button: clearOptions.name } };
+
+  test('shows Clear completed below the list', async ({ agent, page }) => {
+    const button = page.getByRole('button', clearOptions);
+    const list = page.getByRole('list', { name: 'Todos', exact: true });
+    await button.waitFor({ state: 'hidden' });
+    await agent.act(addTodo, { params: { title: open } });
+    await agent.act(addTodo, { params: { title: completed } });
+    await page.getByRole('checkbox', { name: completed, exact: true, checked: false }).waitFor();
+    await button.waitFor({ state: 'hidden' });
+
+    await agent.act(markDone, { params: { title: completed } });
+
+    await expect.poll(() => button.isVisible()).toBe(true);
+    await expect
+      .poll(async () => {
+        const listBounds = await list.boundingBox();
+        const buttonBounds = await button.boundingBox();
+        return !!listBounds && !!buttonBounds && buttonBounds.y >= listBounds.y + listBounds.height;
+      })
+      .toBe(true);
+  });
+
+  test('hides Clear completed when the last completed todo is unchecked', async ({ agent, page }) => {
+    const button = page.getByRole('button', { ...clearOptions, includeHidden: true });
+    await agent.act(addTodo, { params: { title: open } });
+    await agent.act(addTodo, { params: { title: completed } });
+    await agent.act(markDone, { params: { title: completed } });
+    await button.waitFor();
+
+    await agent.act('Mark {title} as not done', { params: { title: completed } });
+
+    await expect.poll(() => page.getByRole('checkbox', { name: completed, exact: true }).isChecked()).toBe(false);
+    await expect.poll(() => page.getByRole('checkbox', { name: open, exact: true }).isChecked()).toBe(false);
+    await expect.poll(() => button.isHidden()).toBe(true);
+  });
+
+  test('hides Clear completed when the last completed todo is deleted', async ({ agent, page }) => {
+    const button = page.getByRole('button', { ...clearOptions, includeHidden: true });
+    await agent.act(addTodo, { params: { title: open } });
+    await agent.act(addTodo, { params: { title: completed } });
+    await agent.act(markDone, { params: { title: completed } });
+    await button.waitFor();
+
+    await agent.act('Delete the todo named {title}', { params: { title: completed } });
+
+    await expect.poll(() => page.getByRole('checkbox', { name: completed, exact: true }).count()).toBe(0);
+    await expect.poll(() => page.getByRole('checkbox', { name: open, exact: true }).isChecked()).toBe(false);
+    await expect.poll(() => button.isHidden()).toBe(true);
+  });
+
+  test('clears all completed todos from a mixed list', async ({ agent, page }) => {
+    const list = page.getByRole('list', { name: 'Todos', exact: true });
+    const remaining = page.getByRole('status', { name: 'Remaining', exact: true });
+    for (const title of [open, completed, otherOpen, otherCompleted]) {
+      await agent.act(addTodo, { params: { title } });
+    }
+    for (const title of [completed, otherCompleted]) {
+      await agent.act(markDone, { params: { title } });
+      await list.getByRole('checkbox', { name: title, exact: true, checked: true }).waitFor();
+    }
+
+    await agent.act(clickClear, clearParams);
+
+    await expect.poll(() => list.getByRole('listitem').count()).toBe(2);
+    await expect
+      .poll(() => list.getByRole('listitem').nth(0).getByRole('checkbox', { name: open, exact: true }).isChecked())
+      .toBe(false);
+    await expect
+      .poll(() => list.getByRole('listitem').nth(1).getByRole('checkbox', { name: otherOpen, exact: true }).isChecked())
+      .toBe(false);
+    await expect.poll(() => page.getByRole('button', { ...clearOptions, includeHidden: true }).isHidden()).toBe(true);
+    await expect.poll(() => remaining.isVisible()).toBe(true);
+    await expect.poll(() => remaining.textContent()).toBe('2 remaining');
+  });
+
+  test('persists the cleared list across reload', async ({ agent, page }) => {
+    const list = page.getByRole('list', { name: 'Todos', exact: true });
+    const doneTodo = list.getByRole('checkbox', { name: completed, exact: true });
+    await agent.act(addTodo, { params: { title: open } });
+    await agent.act(addTodo, { params: { title: completed } });
+    await agent.act(markDone, { params: { title: completed } });
+    await list.getByRole('checkbox', { name: completed, exact: true, checked: true }).waitFor();
+    await agent.act(clickClear, clearParams);
+    await doneTodo.waitFor({ state: 'detached' });
+
+    await page.goto('/');
+
+    await expect.poll(() => list.getByRole('listitem').count()).toBe(1);
+    await expect.poll(() => list.getByRole('checkbox', { name: open, exact: true }).isChecked()).toBe(false);
+    await expect.poll(() => page.getByRole('button', { ...clearOptions, includeHidden: true }).isHidden()).toBe(true);
+  });
+
+  test('shows the empty state when clearing an all-completed list', async ({ agent, page }) => {
+    const list = page.getByRole('list', { name: 'Todos', exact: true });
+    const remaining = page.getByRole('status', { name: 'Remaining', exact: true, includeHidden: true });
+    for (const title of [open, completed]) {
+      await agent.act(addTodo, { params: { title } });
+    }
+    for (const title of [completed, open]) {
+      await agent.act(markDone, { params: { title } });
+      await list.getByRole('checkbox', { name: title, exact: true, checked: true }).waitFor();
+    }
+
+    await agent.act(clickClear, clearParams);
+
+    await expect.poll(() => list.getByRole('listitem').count()).toBe(0);
+    await expect.poll(() => page.getByText('Nothing to do yet.', { exact: true }).isVisible()).toBe(true);
+    await expect.poll(() => remaining.isHidden()).toBe(true);
+    await expect.poll(() => page.getByRole('button', { ...clearOptions, includeHidden: true }).isHidden()).toBe(true);
+  });
+});

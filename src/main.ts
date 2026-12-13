@@ -1,9 +1,19 @@
 import './style.css';
-import { addTodo, countRemaining, loadTodos, removeTodo, saveTodos, toggleTodo, type Todo } from './todos.ts';
+import {
+  addTodo,
+  clearCompleted,
+  countRemaining,
+  loadTodos,
+  removeTodo,
+  saveTodos,
+  toggleTodo,
+  type Todo,
+} from './todos.ts';
 
 const form = document.querySelector<HTMLFormElement>('.add-form')!;
 const input = document.querySelector<HTMLInputElement>('#new-todo')!;
 const list = document.querySelector<HTMLUListElement>('.todo-list')!;
+const clearButton = document.querySelector<HTMLButtonElement>('.clear-completed')!;
 const empty = document.querySelector<HTMLParagraphElement>('.empty')!;
 const remaining = document.querySelector<HTMLParagraphElement>('.remaining')!;
 
@@ -42,7 +52,9 @@ function render(): void {
     }),
   );
   empty.hidden = todos.length > 0;
-  remaining.textContent = `${countRemaining(todos)} remaining`;
+  const openCount = countRemaining(todos);
+  remaining.textContent = `${openCount} remaining`;
+  clearButton.hidden = openCount === todos.length;
   remaining.hidden = todos.length === 0;
 }
 
@@ -54,5 +66,7 @@ form.addEventListener('submit', (event) => {
   input.value = '';
   input.focus();
 });
+
+clearButton.addEventListener('click', () => update(clearCompleted(todos)));
 
 render();
