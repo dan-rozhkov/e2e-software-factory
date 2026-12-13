@@ -1,3 +1,3 @@
 # pnpm 12 builds a git-hosted dependency only when its exact resolved key is allowed here.
 allowBuilds:
-  '@sideform/browser-agent@https://codeload.github.com/dan-rozhkov/browser-agent/tar.gz/3cdfb930b18472389815bbedeed4c1b18552999b': true
+  '@sideform/browser-agent@https://codeload.github.com/dan-rozhkov/browser-agent/tar.gz/e23dbe9c51702171f2fd2bf740ae57875bfda5ad': true
