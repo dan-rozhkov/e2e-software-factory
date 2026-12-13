@@ -56,11 +56,21 @@ button {
   border-bottom: 1px solid #eaeef2;
 }
 
-.todo label {
+.todo-title,
+.todo-editor {
   flex: 1;
+  min-width: 0;
 }
 
-.todo.done label {
+.todo-title {
+  overflow-wrap: anywhere;
+}
+
+.todo-editor {
+  font: inherit;
+}
+
+.todo.done .todo-title {
   color: #656d76;
   text-decoration: line-through;
 }

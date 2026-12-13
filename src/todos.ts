@@ -27,6 +27,12 @@ export function removeTodo(todos: Todo[], id: string): Todo[] {
   return todos.filter((todo) => todo.id !== id);
 }
 
+export function renameTodo(todos: Todo[], id: string, draft: string): Todo[] {
+  const title = draft.trim();
+  if (!title) return removeTodo(todos, id);
+  return todos.map((todo) => (todo.id === id ? { ...todo, title } : todo));
+}
+
 export function clearCompleted(todos: Todo[]): Todo[] {
   return todos.filter((todo) => !todo.done);
 }
