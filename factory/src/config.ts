@@ -154,7 +154,16 @@ export async function loadFactoryConfig(): Promise<FactoryConfig> {
   const file = resolve(ROOT, 'factory.config.ts');
   if (!existsSync(file)) throw new Error(`Missing ${file}`);
   const mod = (await import(pathToFileURL(file).href)) as { default: FactoryConfig };
-  return mod.default;
+  return withEnvOverrides(mod.default);
+}
+
+/** `FACTORY_BASE_BRANCH` overrides `baseBranch` for one run, for example to compare testing tools on separate branches. */
+export function withEnvOverrides(
+  config: FactoryConfig,
+  env: Record<string, string | undefined> = process.env,
+): FactoryConfig {
+  const base = env.FACTORY_BASE_BRANCH?.trim();
+  return base ? { ...config, baseBranch: base } : config;
 }
 
 export function loadEnv(): void {

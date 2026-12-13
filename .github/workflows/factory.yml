@@ -9,9 +9,15 @@ on:
       issue:
         description: Issue number
         required: true
+      testing:
+        description: Testing tool for this run (e2e or browser-agent); empty uses the FACTORY_TESTING variable
+        required: false
+      base:
+        description: Base branch for this run; empty uses baseBranch from factory.config.ts
+        required: false
 
 concurrency:
-  group: factory-issue-${{ github.event.issue.number || inputs.issue }}
+  group: factory-issue-${{ github.event.issue.number || inputs.issue }}-${{ inputs.base }}
   cancel-in-progress: false
 
 permissions:
@@ -70,7 +76,8 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           # The testing stack: e2e (default) or browser-agent. Set the repository variable FACTORY_TESTING to switch.
-          FACTORY_TESTING: ${{ vars.FACTORY_TESTING }}
+          FACTORY_TESTING: ${{ inputs.testing || vars.FACTORY_TESTING }}
+          FACTORY_BASE_BRANCH: ${{ inputs.base }}
           # browser-agent's model: an OpenRouter key, or any OpenAI-compatible endpoint and its key.
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           BROWSER_AGENT_API_KEY: ${{ secrets.BROWSER_AGENT_API_KEY }}
