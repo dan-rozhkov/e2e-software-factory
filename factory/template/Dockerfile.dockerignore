@@ -3,3 +3,4 @@
 !factory/src/acp/schema-check.ts
 !package.json
 !pnpm-lock.yaml
+!pnpm-workspace.yaml
