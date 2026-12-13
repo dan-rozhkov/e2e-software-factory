@@ -2,19 +2,19 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test, expect } from 'e2e';
-import { AgentError, type runAgent } from '../factory/src/agent.ts';
-import type { FactoryConfig } from '../factory/src/config.ts';
-import type { GitHub, Issue } from '../factory/src/github.ts';
-import { Factory } from '../factory/src/pipeline.ts';
-import type { Plan } from '../factory/src/schemas.ts';
-import { Telemetry } from '../factory/src/trace/otel.ts';
-import { RunTrace } from '../factory/src/trace/recorder.ts';
-import { staleContainers } from '../factory/src/sandbox/docker.ts';
-import { LocalSandbox } from '../factory/src/sandbox/local.ts';
-import type { ExecOptions, ExecResult, Sandbox } from '../factory/src/sandbox/index.ts';
-import { Workspace } from '../factory/src/workspace.ts';
-import factoryConfig from '../factory.config.ts';
+import { test, expect, describe } from 'vitest';
+import { AgentError, type runAgent } from '../../factory/src/agent.ts';
+import type { FactoryConfig } from '../../factory/src/config.ts';
+import type { GitHub, Issue } from '../../factory/src/github.ts';
+import { Factory } from '../../factory/src/pipeline.ts';
+import type { Plan } from '../../factory/src/schemas.ts';
+import { Telemetry } from '../../factory/src/trace/otel.ts';
+import { RunTrace } from '../../factory/src/trace/recorder.ts';
+import { staleContainers } from '../../factory/src/sandbox/docker.ts';
+import { LocalSandbox } from '../../factory/src/sandbox/local.ts';
+import type { ExecOptions, ExecResult, Sandbox } from '../../factory/src/sandbox/index.ts';
+import { Workspace } from '../../factory/src/workspace.ts';
+import factoryConfig from '../../factory.config.ts';
 
 const config: FactoryConfig = { ...factoryConfig, sandbox: { ...factoryConfig.sandbox, driver: 'local' } };
 const token = 'ghs_secret_token';
@@ -37,7 +37,7 @@ async function waitFor(check: () => boolean, ms = 3000): Promise<boolean> {
   return check();
 }
 
-test.describe('local sandbox', { tags: ['factory'] }, () => {
+describe('local sandbox', () => {
   test('gives each sandbox its own app port, so a review never reuses another dev server', async () => {
     const first = await LocalSandbox.create();
     const second = await LocalSandbox.create();
@@ -125,7 +125,7 @@ function recorded(sandbox: LocalSandbox): { sandbox: Sandbox; seen: string[] } {
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
 
-test.describe('git remote', { tags: ['factory'] }, () => {
+describe('git remote', () => {
   test('clones, fetches, and pushes from the host: the token never enters the sandbox', async () => {
     const host = mkdtempSync(join(tmpdir(), 'factory-remote-'));
     const remote = join(host, 'remote.git');
@@ -202,7 +202,7 @@ test.describe('git remote', { tags: ['factory'] }, () => {
   });
 });
 
-test.describe('cleanup', { tags: ['factory'] }, () => {
+describe('cleanup', () => {
   test('removes only containers whose factory process on this machine has ended', () => {
     const rows = ['aaa\tthis-host:100', 'bbb\tthis-host:200', 'ccc\tother-host:100', 'ddd\t'].join('\n');
 
@@ -226,7 +226,7 @@ function seededRemote() {
   return { host, remote, seed };
 }
 
-test.describe('checkpoints', { tags: ['factory'] }, () => {
+describe('checkpoints', () => {
   test('pushes the working tree without touching the agent’s index or HEAD, and restores it in a new sandbox', async () => {
     const { host, remote } = seededRemote();
     const first = new Workspace(await LocalSandbox.create(), config, 'owner/repo', token, { remoteUrl: remote });
@@ -380,7 +380,7 @@ test.describe('checkpoints', { tags: ['factory'] }, () => {
   });
 });
 
-test.describe('checkpoints and open pull requests', { tags: ['factory'] }, () => {
+describe('checkpoints and open pull requests', () => {
   test('never pushes a checkpoint over the head of an open pull request', async () => {
     const { host, remote, seed } = seededRemote();
     const branch = 'factory/6-x';
@@ -444,7 +444,7 @@ test.describe('checkpoints and open pull requests', { tags: ['factory'] }, () =>
   });
 });
 
-test.describe('run cleanup', { tags: ['factory'] }, () => {
+describe('run cleanup', () => {
   test('removes the implementer’s sandbox even when it is created after the run stopped', async () => {
     const issue = { number: 5, title: 'x', body: '', state: 'open', html_url: '', labels: [] } as unknown as Issue;
     const github = new Proxy({} as Record<string, unknown>, {
@@ -488,7 +488,7 @@ test.describe('run cleanup', { tags: ['factory'] }, () => {
   });
 });
 
-test.describe('evidence files', { tags: ['factory'] }, () => {
+describe('evidence files', () => {
   test('accepts real files under evidence/ and refuses links that lead out of it', async () => {
     const workspace = new Workspace(await LocalSandbox.create(), config, 'owner/repo', token);
     try {

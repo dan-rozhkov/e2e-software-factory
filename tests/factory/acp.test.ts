@@ -2,18 +2,18 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { test as base, expect } from 'e2e';
-import { fileSecrets, runAgent, usageLimitReason, type AgentSession } from '../factory/src/agent.ts';
-import type { FactoryConfig, TestingToolName } from '../factory/src/config.ts';
-import type { AgentPrompt } from '../factory/src/prompts.ts';
-import { LocalSandbox } from '../factory/src/sandbox/local.ts';
-import { Telemetry } from '../factory/src/trace/otel.ts';
-import { RunTrace, type StageTrace } from '../factory/src/trace/recorder.ts';
-import { Workspace } from '../factory/src/workspace.ts';
-import factoryConfig from '../factory.config.ts';
+import { test as base, expect, describe } from 'vitest';
+import { fileSecrets, runAgent, usageLimitReason, type AgentSession } from '../../factory/src/agent.ts';
+import type { FactoryConfig, TestingToolName } from '../../factory/src/config.ts';
+import type { AgentPrompt } from '../../factory/src/prompts.ts';
+import { LocalSandbox } from '../../factory/src/sandbox/local.ts';
+import { Telemetry } from '../../factory/src/trace/otel.ts';
+import { RunTrace, type StageTrace } from '../../factory/src/trace/recorder.ts';
+import { Workspace } from '../../factory/src/workspace.ts';
+import factoryConfig from '../../factory.config.ts';
 
 const fakeAgent = new URL('./fixtures/fake-acp-agent.ts', import.meta.url).pathname;
-const resultMcp = new URL('../factory/src/acp/result-mcp.ts', import.meta.url).pathname;
+const resultMcp = new URL('../../factory/src/acp/result-mcp.ts', import.meta.url).pathname;
 
 const config: FactoryConfig = {
   ...factoryConfig,
@@ -92,7 +92,7 @@ async function failure(promise: Promise<unknown>): Promise<string> {
   return 'no error';
 }
 
-test.describe('ACP runner', { tags: ['factory'] }, () => {
+describe('ACP runner', () => {
   test('waits out a usage limit, then continues the task in the same session', async ({ run }) => {
     const { output, transcript } = await run<{ prompt: string; prompts: number }>({
       script: [[{ usageLimit: true }], [{ echo: true }]],
@@ -349,7 +349,7 @@ test.describe('ACP runner', { tags: ['factory'] }, () => {
   });
 });
 
-test.describe('submit_result server', { tags: ['factory'] }, () => {
+describe('submit_result server', () => {
   test('lists the tool with the stage schema and says what is wrong with a bad result', async () => {
     const child = spawn('node', [resultMcp, Buffer.from(JSON.stringify(okSchema)).toString('base64')], {
       stdio: ['pipe', 'pipe', 'inherit'],
@@ -381,7 +381,7 @@ test.describe('submit_result server', { tags: ['factory'] }, () => {
 const rpc = (message: string, data?: unknown) =>
   Object.assign(new Error(`session/prompt: ${message}${data ? ` (${JSON.stringify(data)})` : ''}`), { data });
 
-test.describe('usage limits', { tags: ['factory'] }, () => {
+describe('usage limits', () => {
   test('recognizes the usage-limit errors of Codex and Claude Code, and nothing else', () => {
     expect(
       usageLimitReason(
@@ -398,7 +398,7 @@ test.describe('usage limits', { tags: ['factory'] }, () => {
   });
 });
 
-test.describe('secrets in sign-in files', { tags: ['factory'] }, () => {
+describe('secrets in sign-in files', () => {
   test('finds the tokens in a sign-in file, so transcripts can hide them', () => {
     const auth = JSON.stringify({
       auth_mode: 'chatgpt',

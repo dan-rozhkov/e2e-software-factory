@@ -1,20 +1,20 @@
 import { readFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
-import { test, expect } from 'e2e';
-import type { FactoryConfig } from '../factory/src/config.ts';
-import type { CheckSummary, GitHub, Issue, PullRequest } from '../factory/src/github.ts';
-import { evidencePath, Factory, renderReview, reviewerCommands } from '../factory/src/pipeline.ts';
-import { loadAgentPrompt, renderTask } from '../factory/src/prompts.ts';
-import { promptVars } from '../factory/src/testing.ts';
-import type { Sandbox } from '../factory/src/sandbox/index.ts';
-import type { Implementation, Plan, Review } from '../factory/src/schemas.ts';
-import { mergeWhenReady, type MergeState } from '../factory/src/tools.ts';
-import { Telemetry } from '../factory/src/trace/otel.ts';
-import { RunTrace } from '../factory/src/trace/recorder.ts';
-import { Workspace } from '../factory/src/workspace.ts';
-import factoryConfig from '../factory.config.ts';
+import { test, expect, describe } from 'vitest';
+import type { FactoryConfig } from '../../factory/src/config.ts';
+import type { CheckSummary, GitHub, Issue, PullRequest } from '../../factory/src/github.ts';
+import { evidencePath, Factory, renderReview, reviewerCommands } from '../../factory/src/pipeline.ts';
+import { loadAgentPrompt, renderTask } from '../../factory/src/prompts.ts';
+import { promptVars } from '../../factory/src/testing.ts';
+import type { Sandbox } from '../../factory/src/sandbox/index.ts';
+import type { Implementation, Plan, Review } from '../../factory/src/schemas.ts';
+import { mergeWhenReady, type MergeState } from '../../factory/src/tools.ts';
+import { Telemetry } from '../../factory/src/trace/otel.ts';
+import { RunTrace } from '../../factory/src/trace/recorder.ts';
+import { Workspace } from '../../factory/src/workspace.ts';
+import factoryConfig from '../../factory.config.ts';
 
-test.describe('factory agents', { tags: ['factory'] }, () => {
+describe('factory agents', () => {
   test('review findings reach the implementer', () => {
     const review: Review = {
       verdict: 'request_changes',
@@ -40,7 +40,7 @@ test.describe('factory agents', { tags: ['factory'] }, () => {
   });
 });
 
-test.describe('reviewer task', { tags: ['factory'] }, () => {
+describe('reviewer task', () => {
   const config: FactoryConfig = {
     ...factoryConfig,
     baseBranch: 'release/2.x',
@@ -163,7 +163,7 @@ async function merge(polls: Poll[], requiredChecks: string[] | undefined, ciWait
   return { result, merges, polls: pollCount(), state };
 }
 
-test.describe('merge gate', { tags: ['factory'] }, () => {
+describe('merge gate', () => {
   test('waits for every required check before merging the approved commit once', async () => {
     const { result, merges, polls, state } = await merge(
       [
@@ -387,7 +387,7 @@ async function publish(push: { exitCode: number; stderr: string }) {
 
 const ok = { exitCode: 0, stderr: '' };
 
-test.describe('publish', { tags: ['factory'] }, () => {
+describe('publish', () => {
   test('a refused workflow push leaves the issue open and blocked without a pull request', async () => {
     const { pullCalls, labelsAdded, issueClosed, trace } = await publish({ exitCode: 1, stderr: workflowRefusal });
 
@@ -477,7 +477,7 @@ test.describe('publish', { tags: ['factory'] }, () => {
   });
 });
 
-test.describe('workflow change guidance', { tags: ['factory', 'docs'] }, () => {
+describe('workflow change guidance', () => {
   test('the planner prefers the existing factory command over an unnecessary workflow edit', () => {
     const system = loadAgentPrompt('planner', promptVars(factoryConfig, {})).system;
     const section = system.slice(system.indexOf("# Changes to the factory's own workflow"));
@@ -490,7 +490,7 @@ test.describe('workflow change guidance', { tags: ['factory', 'docs'] }, () => {
   });
 
   test('the README tells an operator which secret and permission to set and how to rerun #9', () => {
-    const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+    const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
     const start = readme.indexOf('#### When GitHub refuses a workflow change');
     const section = readme.slice(start, readme.indexOf('\n### ', start));
 
@@ -504,7 +504,7 @@ test.describe('workflow change guidance', { tags: ['factory', 'docs'] }, () => {
   });
 });
 
-test.describe('evidence paths', { tags: ['factory'] }, () => {
+describe('evidence paths', () => {
   test('accepts only files under evidence/ in the repository', () => {
     expect(evidencePath('evidence/after.png')).toBe('evidence/after.png');
     expect(evidencePath('./evidence/a b.webm')).toBe('evidence/a b.webm');

@@ -1,15 +1,15 @@
 import { writeFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
-import { test, expect } from 'e2e';
-import type { AgentSession } from '../factory/src/agent.ts';
-import type { CheckSummary, GitHub, Issue, PullRequest } from '../factory/src/github.ts';
-import { Factory } from '../factory/src/pipeline.ts';
-import type { Sandbox } from '../factory/src/sandbox/index.ts';
-import type { MergeOutcome, Plan } from '../factory/src/schemas.ts';
-import { Telemetry } from '../factory/src/trace/otel.ts';
-import { RunTrace } from '../factory/src/trace/recorder.ts';
-import { Workspace } from '../factory/src/workspace.ts';
-import factoryConfig from '../factory.config.ts';
+import { test, expect, describe } from 'vitest';
+import type { AgentSession } from '../../factory/src/agent.ts';
+import type { CheckSummary, GitHub, Issue, PullRequest } from '../../factory/src/github.ts';
+import { Factory } from '../../factory/src/pipeline.ts';
+import type { Sandbox } from '../../factory/src/sandbox/index.ts';
+import type { MergeOutcome, Plan } from '../../factory/src/schemas.ts';
+import { Telemetry } from '../../factory/src/trace/otel.ts';
+import { RunTrace } from '../../factory/src/trace/recorder.ts';
+import { Workspace } from '../../factory/src/workspace.ts';
+import factoryConfig from '../../factory.config.ts';
 
 const approvedSha = 'a'.repeat(40);
 const issue = { number: 12, title: 'Show the remaining count', body: '', html_url: '', state: 'open' } as Issue;
@@ -144,7 +144,7 @@ function factoryWith(options: {
   });
 }
 
-test.describe('merger', { tags: ['factory'] }, () => {
+describe('merger', () => {
   test('merges the approved commit once when the merger answers merge', async () => {
     const { github, merges } = fakeGitHub();
     const merger = fakeMerger([{ action: 'merge', reason: 'green' }]);
@@ -287,7 +287,7 @@ test.describe('merger', { tags: ['factory'] }, () => {
   });
 });
 
-test.describe('planner', { tags: ['factory'] }, () => {
+describe('planner', () => {
   test('runs the read-only planner in a sandbox of its own and removes that sandbox', async () => {
     const { github } = fakeGitHub();
     Object.assign(github, { listIssueComments: async () => [], comment: async () => ({ id: 1 }) });

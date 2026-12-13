@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
-import { test, expect } from 'e2e';
-import { harnessEnv, resolveHarness, signIn } from '../factory/src/harness.ts';
-import { loadAgentPrompt } from '../factory/src/prompts.ts';
-import { promptVars } from '../factory/src/testing.ts';
-import { verifierEnv, verifierSettings } from '../factory/src/verifier.ts';
-import factoryConfig from '../factory.config.ts';
+import { test, expect, describe } from 'vitest';
+import { harnessEnv, resolveHarness, signIn } from '../../factory/src/harness.ts';
+import { loadAgentPrompt } from '../../factory/src/prompts.ts';
+import { promptVars } from '../../factory/src/testing.ts';
+import { verifierEnv, verifierSettings } from '../../factory/src/verifier.ts';
+import factoryConfig from '../../factory.config.ts';
 
-test.describe('harness env', { tags: ['factory'] }, () => {
+describe('harness env', () => {
   const source = {
     ANTHROPIC_API_KEY: 'sk-ant',
     CLAUDE_CODE_OAUTH_TOKEN: 'oauth',
@@ -58,7 +58,7 @@ test.describe('harness env', { tags: ['factory'] }, () => {
   });
 });
 
-test.describe('agent settings', { tags: ['factory'] }, () => {
+describe('agent settings', () => {
   const vars = promptVars(factoryConfig, {});
 
   test('every role runs on Codex by default, on models a ChatGPT subscription offers', () => {
@@ -97,7 +97,7 @@ test.describe('agent settings', { tags: ['factory'] }, () => {
   });
 });
 
-test.describe('e2e verifier', { tags: ['factory'] }, () => {
+describe('e2e verifier', () => {
   test('E2E_VERIFIER_PROVIDER picks another provider without editing the prompt, as CI does', () => {
     expect(verifierSettings(undefined, { E2E_VERIFIER_PROVIDER: 'acp-claude' }).provider).toBe('acp-claude');
     expect(verifierSettings(undefined, {}).provider).toBe('acp-codex');
@@ -158,7 +158,7 @@ test.describe('e2e verifier', { tags: ['factory'] }, () => {
   });
 });
 
-test.describe('doctor sign-in', { tags: ['factory'] }, () => {
+describe('doctor sign-in', () => {
   const claude = factoryConfig.harnesses.claude!;
 
   test('names what a harness signs in with', () => {
@@ -183,9 +183,9 @@ test.describe('doctor sign-in', { tags: ['factory'] }, () => {
   });
 });
 
-const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 
-test.describe('telemetry', { tags: ['factory'] }, () => {
+describe('telemetry', () => {
   test('every place the factory runs e2e turns its usage telemetry off', () => {
     expect(read('factory/template/Dockerfile')).toMatch(/^ENV E2E_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1$/m);
     expect(read('factory/src/agent.ts')).toContain("E2E_TELEMETRY_DISABLED: '1'");
@@ -195,15 +195,13 @@ test.describe('telemetry', { tags: ['factory'] }, () => {
   });
 });
 
-test.describe('CI and the model limit', { tags: ['factory'] }, () => {
-  test('commits the replay cache, and runs only tests without agent steps when only docs changed', () => {
+describe('CI and the model limit', () => {
+  test('commits the replay cache, skips the app tests when only docs changed, and always runs the factory tests', () => {
     const ci = read('.github/workflows/ci.yml');
 
     expect(read('.gitignore')).not.toMatch(/^\.e2e\/cache\/$/m);
-    expect(ci).toContain(
-      "pnpm test:e2e ${{ steps.changes.outputs.docs_only == 'true' && '--tag docs,factory' || '' }}",
-    );
-    expect(ci).toContain("if: steps.changes.outputs.docs_only != 'true'");
+    expect(ci).toMatch(/if: steps\.changes\.outputs\.docs_only != 'true'\n\s+run: pnpm test:e2e\n/);
+    expect(ci).toMatch(/name: Factory tests\n(?:.*\n)*?\s+- run: pnpm test:factory\n/);
   });
 
   test('counts only top-level Markdown and docs/ as documentation, not prompts', () => {

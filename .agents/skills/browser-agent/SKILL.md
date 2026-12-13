@@ -5,7 +5,7 @@ description: Writes, runs, and debugs the app's browser tests in browser-agent m
 
 # browser-agent: agent steps in Vitest tests
 
-Tests are Vitest files `tests/**/*.test.ts`. Each test gets a Playwright
+Tests are Vitest files `tests/*.test.ts`. Each test gets a Playwright
 `page` (a fresh browser context, already open at the app) and an `agent` that
 runs natural-language steps on that same page. A verified agent step is stored
 in `.browser-agent/cache/` and replays with Playwright, without a model call.
