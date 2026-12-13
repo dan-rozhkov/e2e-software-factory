@@ -82,3 +82,35 @@ jobs:
           name: e2e-results
           path: .e2e/results
           include-hidden-files: true
+
+  # The same app tests on Vitest + @sideform/browser-agent, for repositories that set the
+  # variable FACTORY_TESTING=browser-agent. Agent steps replay from the committed .browser-agent/cache;
+  # a miss or a changed screen runs live on the model the secrets and variables below configure.
+  agent-tests:
+    name: Agent tests
+    if: vars.FACTORY_TESTING == 'browser-agent'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The Chromium of playwright-core 1.65.1, the version the factory's Docker image ships.
+      - run: pnpm exec playwright-core install chromium --with-deps
+      - name: Run the agent tests
+        run: pnpm test:agent
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          BROWSER_AGENT_API_KEY: ${{ secrets.BROWSER_AGENT_API_KEY }}
+          BROWSER_AGENT_MODEL: ${{ vars.BROWSER_AGENT_MODEL }}
+          BROWSER_AGENT_JUDGE_MODEL: ${{ vars.BROWSER_AGENT_JUDGE_MODEL }}
+          BROWSER_AGENT_BASE_URL: ${{ vars.BROWSER_AGENT_BASE_URL }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: agent-test-results
+          path: .browser-agent/results
+          include-hidden-files: true
