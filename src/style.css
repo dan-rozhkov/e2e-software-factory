@@ -48,6 +48,18 @@ button {
   list-style: none;
 }
 
+.todo-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.todo-filters button[aria-pressed='true'] {
+  background: #ddf4ff;
+  border-color: #0969da;
+}
+
 .todo {
   display: flex;
   gap: 0.5rem;

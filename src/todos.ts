@@ -1,4 +1,10 @@
 export type Todo = { id: string; title: string; done: boolean };
+export type TodoFilter = 'all' | 'active' | 'completed';
+
+export function filterTodos(todos: Todo[], filter: TodoFilter): Todo[] {
+  if (filter === 'all') return todos;
+  return todos.filter((todo) => (filter === 'completed' ? todo.done : !todo.done));
+}
 
 const STORAGE_KEY = 'todos';
 

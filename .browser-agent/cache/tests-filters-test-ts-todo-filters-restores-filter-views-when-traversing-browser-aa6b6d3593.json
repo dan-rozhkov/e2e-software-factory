@@ -1,0 +1,92 @@
+{
+  "format": "sideform.agent-steps",
+  "version": 1,
+  "scope": "tests/filters.test.ts > todo filters > restores filter views when traversing browser history",
+  "steps": {
+    "0270c8d8c03e28f9022c7baeab3044cef225aee2634dc3792705efaf6346330a#0": {
+      "kind": "act",
+      "instruction": "Mark {title} as done",
+      "actions": [
+        {
+          "op": "click",
+          "locator": {
+            "kind": "label",
+            "value": "Write the release notes"
+          }
+        }
+      ]
+    },
+    "237a7d3e7dd43bc708fc645be85efafa7fa8dc2142b5e62012b327f9faa9214e#0": {
+      "kind": "act",
+      "instruction": "Add a todo named {title}",
+      "actions": [
+        {
+          "op": "fill",
+          "locator": {
+            "kind": "placeholder",
+            "value": "What needs doing?"
+          },
+          "text": "Write the release notes"
+        },
+        {
+          "op": "click",
+          "locator": {
+            "kind": "role",
+            "role": "button",
+            "name": "Add"
+          }
+        }
+      ]
+    },
+    "64cdce1968f6867d7383831712d0999e79157ceddec0f091dd25bca6e859403e#0": {
+      "kind": "act",
+      "instruction": "Click the {name} button",
+      "actions": [
+        {
+          "op": "click",
+          "locator": {
+            "kind": "role",
+            "role": "button",
+            "name": "Completed"
+          }
+        }
+      ]
+    },
+    "9f87a58c7600a647b3c9a2f247da969ce82ed187c2e197c687a7c5f20dbb1bd5#0": {
+      "kind": "act",
+      "instruction": "Add a todo named {title}",
+      "actions": [
+        {
+          "op": "fill",
+          "locator": {
+            "kind": "placeholder",
+            "value": "What needs doing?"
+          },
+          "text": "Book the venue"
+        },
+        {
+          "op": "click",
+          "locator": {
+            "kind": "role",
+            "role": "button",
+            "name": "Add"
+          }
+        }
+      ]
+    },
+    "b33ea325b9f363234f7b42f410f0b61d01fddcc906beddd657d79d6506712e5c#0": {
+      "kind": "act",
+      "instruction": "Click the {name} button",
+      "actions": [
+        {
+          "op": "click",
+          "locator": {
+            "kind": "role",
+            "role": "button",
+            "name": "Active"
+          }
+        }
+      ]
+    }
+  }
+}

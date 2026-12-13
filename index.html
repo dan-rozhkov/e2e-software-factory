@@ -14,6 +14,11 @@
         <button type="submit">Add</button>
       </form>
       <ul class="todo-list" aria-label="Todos"></ul>
+      <div class="todo-filters" role="group" aria-label="Filter todos">
+        <button type="button" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" data-filter="active" aria-pressed="false">Active</button>
+        <button type="button" data-filter="completed" aria-pressed="false">Completed</button>
+      </div>
       <button class="clear-completed" type="button" hidden>Clear completed</button>
       <p class="remaining" role="status" aria-label="Remaining" hidden></p>
       <p class="empty" role="status">Nothing to do yet.</p>

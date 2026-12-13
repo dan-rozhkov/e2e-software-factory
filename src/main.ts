@@ -3,16 +3,19 @@ import {
   addTodo,
   clearCompleted,
   countRemaining,
+  filterTodos,
   loadTodos,
   removeTodo,
   saveTodos,
   toggleTodo,
   type Todo,
+  type TodoFilter,
 } from './todos.ts';
 
 const form = document.querySelector<HTMLFormElement>('.add-form')!;
 const input = document.querySelector<HTMLInputElement>('#new-todo')!;
 const list = document.querySelector<HTMLUListElement>('.todo-list')!;
+const filterButtons = document.querySelectorAll<HTMLButtonElement>('.todo-filters button');
 const clearButton = document.querySelector<HTMLButtonElement>('.clear-completed')!;
 const empty = document.querySelector<HTMLParagraphElement>('.empty')!;
 const remaining = document.querySelector<HTMLParagraphElement>('.remaining')!;
@@ -25,9 +28,24 @@ function update(next: Todo[]): void {
   render();
 }
 
+function currentFilter(): TodoFilter {
+  switch (location.hash) {
+    case '#/active':
+      return 'active';
+    case '#/completed':
+      return 'completed';
+    default:
+      return 'all';
+  }
+}
+
 function render(): void {
+  const filter = currentFilter();
+  for (const button of filterButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
+  }
   list.replaceChildren(
-    ...todos.map((todo) => {
+    ...filterTodos(todos, filter).map((todo) => {
       const item = document.createElement('li');
       item.className = todo.done ? 'todo done' : 'todo';
 
@@ -68,5 +86,19 @@ form.addEventListener('submit', (event) => {
 });
 
 clearButton.addEventListener('click', () => update(clearCompleted(todos)));
+
+for (const button of filterButtons) {
+  button.addEventListener('click', () => {
+    if (button.dataset.filter === 'all') {
+      if (!location.href.includes('#')) return;
+      history.pushState(null, '', location.pathname + location.search);
+      render();
+    } else {
+      location.hash = `/${button.dataset.filter}`;
+    }
+  });
+}
+
+window.addEventListener('hashchange', render);
 
 render();

@@ -1,0 +1,21 @@
+{
+  "format": "sideform.agent-steps",
+  "version": 1,
+  "scope": "tests/filters.test.ts > todo filters > sets the exact fragment for 'Completed'",
+  "steps": {
+    "64cdce1968f6867d7383831712d0999e79157ceddec0f091dd25bca6e859403e#0": {
+      "kind": "act",
+      "instruction": "Click the {name} button",
+      "actions": [
+        {
+          "op": "click",
+          "locator": {
+            "kind": "role",
+            "role": "button",
+            "name": "Completed"
+          }
+        }
+      ]
+    }
+  }
+}

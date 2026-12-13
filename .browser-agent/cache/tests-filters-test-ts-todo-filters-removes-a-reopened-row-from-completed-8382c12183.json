@@ -1,0 +1,104 @@
+{
+  "format": "sideform.agent-steps",
+  "version": 1,
+  "scope": "tests/filters.test.ts > todo filters > removes a reopened row from Completed",
+  "steps": {
+    "0270c8d8c03e28f9022c7baeab3044cef225aee2634dc3792705efaf6346330a#0": {
+      "kind": "act",
+      "instruction": "Mark {title} as done",
+      "actions": [
+        {
+          "op": "click",
+          "locator": {
+            "kind": "label",
+            "value": "Write the release notes"
+          }
+        }
+      ]
+    },
+    "237a7d3e7dd43bc708fc645be85efafa7fa8dc2142b5e62012b327f9faa9214e#0": {
+      "kind": "act",
+      "instruction": "Add a todo named {title}",
+      "actions": [
+        {
+          "op": "fill",
+          "locator": {
+            "kind": "placeholder",
+            "value": "What needs doing?"
+          },
+          "text": "Write the release notes"
+        },
+        {
+          "op": "click",
+          "locator": {
+            "kind": "role",
+            "role": "button",
+            "name": "Add"
+          }
+        }
+      ]
+    },
+    "5ec8aae68f7b5e9c64899731897873ceeaf5026beb6b6caa797d29e92398e5d6#0": {
+      "kind": "act",
+      "instruction": "Mark {title} as done",
+      "actions": [
+        {
+          "op": "click",
+          "locator": {
+            "kind": "label",
+            "value": "Book the venue"
+          }
+        }
+      ]
+    },
+    "64cdce1968f6867d7383831712d0999e79157ceddec0f091dd25bca6e859403e#0": {
+      "kind": "act",
+      "instruction": "Click the {name} button",
+      "actions": [
+        {
+          "op": "click",
+          "locator": {
+            "kind": "role",
+            "role": "button",
+            "name": "Completed"
+          }
+        }
+      ]
+    },
+    "8a4e4795d12009f1533767df583f5df8aea54a992d0b4ea8c7ceac26ee3e7590#0": {
+      "kind": "act",
+      "instruction": "Mark {title} as not done",
+      "actions": [
+        {
+          "op": "click",
+          "locator": {
+            "kind": "label",
+            "value": "Write the release notes"
+          }
+        }
+      ]
+    },
+    "9f87a58c7600a647b3c9a2f247da969ce82ed187c2e197c687a7c5f20dbb1bd5#0": {
+      "kind": "act",
+      "instruction": "Add a todo named {title}",
+      "actions": [
+        {
+          "op": "fill",
+          "locator": {
+            "kind": "placeholder",
+            "value": "What needs doing?"
+          },
+          "text": "Book the venue"
+        },
+        {
+          "op": "click",
+          "locator": {
+            "kind": "role",
+            "role": "button",
+            "name": "Add"
+          }
+        }
+      ]
+    }
+  }
+}

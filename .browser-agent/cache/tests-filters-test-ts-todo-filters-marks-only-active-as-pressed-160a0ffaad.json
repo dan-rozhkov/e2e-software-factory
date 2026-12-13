@@ -1,0 +1,21 @@
+{
+  "format": "sideform.agent-steps",
+  "version": 1,
+  "scope": "tests/filters.test.ts > todo filters > marks only Active as pressed",
+  "steps": {
+    "b33ea325b9f363234f7b42f410f0b61d01fddcc906beddd657d79d6506712e5c#0": {
+      "kind": "act",
+      "instruction": "Click the {name} button",
+      "actions": [
+        {
+          "op": "click",
+          "locator": {
+            "kind": "role",
+            "role": "button",
+            "name": "Active"
+          }
+        }
+      ]
+    }
+  }
+}
