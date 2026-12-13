@@ -92,6 +92,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      # As in the e2e job: a change to top-level Markdown or docs/ alone spends no model calls.
+      - name: Find what changed
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          files=$(git diff --name-only "$BASE" HEAD 2>/dev/null || echo unknown)
+          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^([^/]+\.md|docs/.+)$'; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -101,6 +115,7 @@ jobs:
       # The Chromium of playwright-core 1.65.1, the version the factory's Docker image ships.
       - run: pnpm exec playwright-core install chromium --with-deps
       - name: Run the agent tests
+        if: steps.changes.outputs.docs_only != 'true'
         run: pnpm test:agent
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}

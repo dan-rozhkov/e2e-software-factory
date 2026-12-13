@@ -53,7 +53,13 @@ export default async function setup(project: TestProject): Promise<() => Promise
   });
   server.stdout?.pipe(log);
   server.stderr?.pipe(log);
-  await waitUntilReady(localUrl, server);
+  try {
+    await waitUntilReady(localUrl, server);
+  } catch (error) {
+    // A server that never answered would outlive the run.
+    if (server.exitCode === null && server.pid !== undefined) process.kill(-server.pid, 'SIGTERM');
+    throw error;
+  }
 
   return async () => {
     if (server.exitCode === null && server.pid !== undefined) {

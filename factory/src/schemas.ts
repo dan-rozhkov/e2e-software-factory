@@ -60,7 +60,7 @@ export const planSchema = {
     steps: strings,
     files: { ...strings, description: 'Files to create or change.' },
     acceptanceCriteria: strings,
-    verification: { ...strings, description: 'e2e tests and evidence that will prove each criterion.' },
+    verification: { ...strings, description: 'Browser tests and evidence that will prove each criterion.' },
     risks: strings,
   },
 } as const;
@@ -91,7 +91,7 @@ export const implementationSchema = {
     },
     tests: {
       type: 'array',
-      description: 'e2e tests that prove the change.',
+      description: 'Browser tests that prove the change.',
       items: {
         type: 'object',
         additionalProperties: false,

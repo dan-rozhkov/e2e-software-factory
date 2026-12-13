@@ -77,7 +77,14 @@ export default defineFactoryConfig({
         cacheDir: '.browser-agent/cache',
         artifacts: ['.browser-agent/results'],
         // The model behind agent steps: an OpenRouter key, or any OpenAI-compatible endpoint.
-        env: ['OPENROUTER_API_KEY', 'BROWSER_AGENT_*'],
+        // Named one by one: BROWSER_AGENT_EXECUTABLE_PATH, _HEADLESS and _CACHE are host settings that would break the sandbox.
+        env: [
+          'OPENROUTER_API_KEY',
+          'BROWSER_AGENT_API_KEY',
+          'BROWSER_AGENT_BASE_URL',
+          'BROWSER_AGENT_MODEL',
+          'BROWSER_AGENT_JUDGE_MODEL',
+        ],
         prompts: 'factory/prompts/testing/browser-agent',
       },
     },

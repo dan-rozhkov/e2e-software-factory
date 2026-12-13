@@ -946,7 +946,7 @@ function renderPullRequest(input: {
     '> Written, tested, reviewed, and merged by the e2e software factory. No human wrote or reviewed this code.',
     `## Summary\n${implementation.summary}`,
     `## Changes\n${list(implementation.changes.map((change) => `\`${change.path}\`: ${change.description}`))}`,
-    `## Proof\n### e2e tests\n${list(implementation.tests.map((test) => `\`${test.file}\` › ${test.name}: ${test.behavior}`))}`,
+    `## Proof\n### Tests\n${list(implementation.tests.map((test) => `\`${test.file}\` › ${test.name}: ${test.behavior}`))}`,
     `### Commands run\n${list(implementation.commands.map((command) => `\`${command.command}\`: ${command.outcome}`))}`,
     `### Screenshots and recordings\n${input.evidence}`,
     `## Acceptance criteria\n${list(input.plan.acceptanceCriteria)}`,
