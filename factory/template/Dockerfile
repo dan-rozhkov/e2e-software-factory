@@ -28,6 +28,6 @@ RUN git config --global user.name "e2e factory" \
   && mkdir -p ~/.cache && ln -sfn /ms-playwright ~/.cache/ms-playwright
 
 # Warm pnpm's store with this repository's dependencies, so `pnpm install` in each sandbox is quick.
-# pnpm-workspace.yaml holds `allowBuilds`: without it pnpm refuses to build the git-hosted @sideform/browser-agent.
+# pnpm-workspace.yaml holds pnpm's install policy (minimumReleaseAgeExclude): pnpm fetch reads it.
 COPY --chown=pwuser package.json pnpm-lock.yaml pnpm-workspace.yaml /tmp/prefetch/
 RUN cd /tmp/prefetch && pnpm fetch && rm -rf /tmp/prefetch

@@ -4,6 +4,8 @@ import { reviewerCommands } from '../../factory/src/pipeline.ts';
 import { loadAgentPrompt, renderTask, type AgentName } from '../../factory/src/prompts.ts';
 import { promptVars, testingCredentials } from '../../factory/src/testing.ts';
 import factoryConfig from '../../factory.config.ts';
+import { readdirSync, readFileSync } from 'node:fs';
+import { EXPLORE_DEFAULT_JUDGE_MODEL, modelFromEnv } from '@sideform/browser-agent/explore';
 
 function failure(run: () => unknown): string {
   try {
@@ -13,6 +15,9 @@ function failure(run: () => unknown): string {
   }
   return 'no error';
 }
+
+/** The vendor part of an OpenRouter model id: `openai` of `openai/gpt-6-luna`. */
+const family = (id: string | undefined) => id?.split('/')[0];
 
 const e2e = {};
 const browserAgent = { FACTORY_TESTING: 'browser-agent' };
@@ -117,6 +122,7 @@ describe('testing tool switch', () => {
     const source = {
       OPENROUTER_API_KEY: 'sk-or',
       BROWSER_AGENT_MODEL: 'deepseek/deepseek-v4.1-flash',
+      BROWSER_AGENT_JUDGE_MODEL: 'off',
       OPENAI_API_KEY: 'sk-openai',
       GITHUB_TOKEN: 'ghs_secret',
     };
@@ -125,8 +131,39 @@ describe('testing tool switch', () => {
     expect(credentials.env).toEqual({
       OPENROUTER_API_KEY: 'sk-or',
       BROWSER_AGENT_MODEL: 'deepseek/deepseek-v4.1-flash',
+      BROWSER_AGENT_JUDGE_MODEL: 'off',
     });
     expect(credentials.files).toEqual([]);
+  });
+
+  // The agent tests and explore take their models from modelFromEnv (tests/support/agent.ts, the explore bin).
+  test('browser-agent judges passes with a model of another family unless the judge is set or off', async () => {
+    const unset = await modelFromEnv({ OPENROUTER_API_KEY: 'sk-or' });
+    expect(unset.judgeId).toBe(EXPLORE_DEFAULT_JUDGE_MODEL);
+    expect(unset.judge).toBeDefined();
+    expect(family(unset.judgeId)).not.toBe(family(unset.modelId));
+    // An unset GitHub variable reaches CI as an empty string: it keeps the default judge.
+    expect((await modelFromEnv({ OPENROUTER_API_KEY: 'sk-or', BROWSER_AGENT_JUDGE_MODEL: '' })).judgeId).toBe(
+      EXPLORE_DEFAULT_JUDGE_MODEL,
+    );
+    expect((await modelFromEnv({ OPENROUTER_API_KEY: 'sk-or', BROWSER_AGENT_JUDGE_MODEL: 'google/x' })).judgeId).toBe(
+      'google/x',
+    );
+    const off = await modelFromEnv({ OPENROUTER_API_KEY: 'sk-or', BROWSER_AGENT_JUDGE_MODEL: 'off' });
+    expect(off.model).toBeDefined();
+    expect(off.judge).toBeUndefined();
+  });
+
+  // browse_open_test hands the page fixture a page whose context has no baseURL and must stay open.
+  test('the app tests can run under browse_open_test', () => {
+    const fixture = readFileSync(new URL('../support/agent.ts', import.meta.url), 'utf8');
+    expect(fixture).toContain('await attachToOpenTest()');
+    expect(fixture).toContain('await page.goto(appUrl)');
+    expect(fixture).toContain('await attached.detach()');
+
+    const dir = new URL('../', import.meta.url);
+    for (const file of readdirSync(dir).filter((name) => name.endsWith('.test.ts')))
+      expect(readFileSync(new URL(file, dir), 'utf8'), file).not.toMatch(/\.goto\(\s*['"`]\//);
   });
 
   test('every prompt renders without a leftover placeholder for both tools', () => {
@@ -146,6 +183,10 @@ describe('testing tool switch', () => {
     expect(prompts['implementer/system']).toContain('You have the `browser` MCP server');
     expect(prompts['implementer/system']).toContain('save_screenshot({ path: "evidence/<name>.png" })');
     expect(prompts['implementer/system']).toContain('`.browser-agent/cache/`');
+    expect(prompts['implementer/system']).toContain('browse_open_test({ file: "tests/<name>.test.ts", line })');
+    expect(prompts['implementer/system']).toContain('`cache: "replay"`');
+    expect(prompts['reviewer/system']).toContain('browse_open_test');
+    expect(prompts['reviewer/system']).toContain('`inconclusive`, not a pass');
     expect(prompts['implementer/task']).toContain('`pnpm test:agent:live`');
     expect(prompts['reviewer/system']).toContain('`pnpm test:agent:live`');
     expect(prompts['reviewer/system']).toContain('.browser-agent/results/explore/report.md');

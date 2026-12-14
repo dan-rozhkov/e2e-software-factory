@@ -50,6 +50,7 @@ Vitest tests (`tests/*.test.ts`) with Playwright and agent steps from `@sideform
 - Agent steps run on the model that `OPENROUTER_API_KEY` (or `BROWSER_AGENT_API_KEY`) and `BROWSER_AGENT_*` configure, with the rules of `factory/prompts/e2e-verifier.md`.
 - `.browser-agent/cache/` is committed: a verified step replays from it without a model call. `.browser-agent/results/` (screenshots, explore report, app log) is not.
 - Vitest starts the dev server itself; the `browser` MCP server (`pnpm exec browser-agent-mcp`) and explore need it running at `APP_URL`.
+- To debug a failing test, call `browse_open_test` on the `browser` MCP server: it runs the test on the session's browser and stops on the failing screen. The `page` fixture in `tests/support/agent.ts` attaches to it with `attachToOpenTest()`; open the app with an absolute URL there, not `page.goto('/')`.
 
 ## Conventions
 
