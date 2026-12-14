@@ -31,7 +31,7 @@
     "@opentelemetry/exporter-trace-otlp-proto": "^0.302.0",
     "@opentelemetry/resources": "^3.1.2",
     "@opentelemetry/sdk-trace": "3.1.2",
-    "@sideform/browser-agent": "github:dan-rozhkov/browser-agent#v0.4.13",
+    "@sideform/browser-agent": "github:dan-rozhkov/browser-agent#cabd5420382fe73161cd425d8505772a72dc9c87",
     "@types/node": "^26.6.11",
     "ai": "^7.1.0",
     "e2e": "^0.26.1",

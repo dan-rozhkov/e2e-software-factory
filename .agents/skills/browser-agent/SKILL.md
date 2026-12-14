@@ -29,6 +29,15 @@ The model: `OPENROUTER_API_KEY` or `BROWSER_AGENT_API_KEY`, optional
 Without a key, a step that has to run live fails with
 `AgentStepError: ... no model: set OPENROUTER_API_KEY or BROWSER_AGENT_API_KEY ...`.
 
+The judge: a second model re-checks every pass of a live `agent.assert` and of
+an explore scenario, and can turn it into a fail. On OpenRouter it is
+`openai/gpt-6-luna` unless `BROWSER_AGENT_JUDGE_MODEL` names another model;
+`BROWSER_AGENT_JUDGE_MODEL=off` turns it off. A pass the judge could not review
+is not a pass: the assert fails with `AgentStepError: ... the judge could not
+review the pass: ...`, and explore reports the scenario `inconclusive`. Rerun
+it; a repeated judge error is a provider problem, not a test bug. `act` and
+`extract` have no judge: check their effect with `page` or `agent.assert`.
+
 ## A complete file
 
 ```ts
@@ -127,7 +136,7 @@ Use it to look at a screen before you write a step, and for evidence.
 
 `pnpm test:agent:explore --changed-since origin/<base>` reads the diff, plans up
 to 5 scenarios for the user-visible change, runs each in its own browser with
-a QA judge, and writes `.browser-agent/results/explore/report.md` (and
+the QA judge, and writes `.browser-agent/results/explore/report.md` (and
 `report.json`, screenshots, traces). Exit codes: `0` no scenario failed (or the
 change is not user-visible), `1` a scenario failed (a finding: read the report),
 `2` it could not run (no key, no app at `APP_URL`, git error; message on

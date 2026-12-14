@@ -85,7 +85,7 @@ Pipeline settings (labels, sandbox driver and image, harnesses, checks, testing 
 `testing.tool` in `factory.config.ts` picks how agents test the app, and `FACTORY_TESTING` overrides it for one run (a repository variable in GitHub Actions):
 
 - `e2e` (default): e2e.dev tests in `tests/*.e2e.ts`, the `e2e` MCP server, and the e2e verifier.
-- `browser-agent`: Vitest tests in `tests/*.test.ts` with @sideform/browser-agent, the `browser` MCP server, `pnpm test:agent:live` and `pnpm test:agent:explore`. Its model signs in with `OPENROUTER_API_KEY` (or `BROWSER_AGENT_API_KEY` and `BROWSER_AGENT_BASE_URL`); `BROWSER_AGENT_MODEL` picks the model.
+- `browser-agent`: Vitest tests in `tests/*.test.ts` with @sideform/browser-agent, the `browser` MCP server, `pnpm test:agent:live` and `pnpm test:agent:explore`. Its model signs in with `OPENROUTER_API_KEY` (or `BROWSER_AGENT_API_KEY` and `BROWSER_AGENT_BASE_URL`); `BROWSER_AGENT_MODEL` picks the model (default `deepseek/deepseek-v4.1-flash`). A judge from another model family re-checks every pass of an `agent.assert` and of an explore scenario: `openai/gpt-6-luna` on OpenRouter, another with `BROWSER_AGENT_JUDGE_MODEL`, none with `BROWSER_AGENT_JUDGE_MODEL=off`.
 
 Each tool lists its commands, MCP server, skill, cache, artifacts, the variables the implementer and reviewer get, and its prompt fragments.
 
