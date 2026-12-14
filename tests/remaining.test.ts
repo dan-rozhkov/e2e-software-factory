@@ -122,7 +122,7 @@ describe('remaining count', () => {
     await agent.act(markDone, { params: { title } });
     await page.getByRole('checkbox', { name: title, exact: true, checked: true }).waitFor();
 
-    await page.goto('/');
+    await page.reload();
 
     await expect.poll(() => checkbox(page, title).isChecked()).toBe(true);
     await expect.poll(() => checkbox(page, other).isChecked()).toBe(false);

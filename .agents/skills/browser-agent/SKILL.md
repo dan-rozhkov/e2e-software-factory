@@ -29,6 +29,15 @@ The model: `OPENROUTER_API_KEY` or `BROWSER_AGENT_API_KEY`, optional
 Without a key, a step that has to run live fails with
 `AgentStepError: ... no model: set OPENROUTER_API_KEY or BROWSER_AGENT_API_KEY ...`.
 
+The judge: a second model re-checks every pass of a live `agent.assert` and of
+an explore scenario, and can turn it into a fail. On OpenRouter it is
+`openai/gpt-6-luna` unless `BROWSER_AGENT_JUDGE_MODEL` names another model;
+`BROWSER_AGENT_JUDGE_MODEL=off` turns it off. A pass the judge could not review
+is not a pass: the assert fails with `AgentStepError: ... the judge could not
+review the pass: ...`, and explore reports the scenario `inconclusive`. Rerun
+it; a repeated judge error is a provider problem, not a test bug. `act` and
+`extract` have no judge: check their effect with `page` or `agent.assert`.
+
 ## A complete file
 
 ```ts
@@ -78,7 +87,7 @@ Import `test` and `expect` from `./support/agent.ts`, `describe` from `vitest`.
 - `agent.extract(question)`: returns an answer as text. Always live, never
   cached, fails in `replay` mode: avoid it in committed tests.
 - `page` (Playwright) for exact mechanics: an empty submit, a key press,
-  reload (`page.goto('/')`), and for exact checks. Locate by role and
+  reload (`page.reload()`), and for exact checks. Locate by role and
   accessible name: `page.getByRole('button', { name: 'Add', exact: true })`.
 - Check results with `expect.poll(() => locator.isChecked()).toBe(true)`,
   `.textContent()`, `.count()`, `.isVisible()`, `.isHidden()`. A role lookup
@@ -120,6 +129,7 @@ No model: you are the one who acts.
 | `browse_tabs`, `browse_find_images` | Tabs; images on the page. |
 | `save_screenshot` | `{ path: "evidence/<name>.png", fullPage? }`, relative to the repo. |
 | `start_recording`, `stop_recording` | `{ path: "evidence/<name>.webm" }`, then stop to write the video. |
+| `browse_open_test` | `{ file, line? \| name?, cache?, timeoutMs? }`: runs one test on this browser and stops where it failed. See "Debugging a failure". |
 
 Use it to look at a screen before you write a step, and for evidence.
 
@@ -127,13 +137,39 @@ Use it to look at a screen before you write a step, and for evidence.
 
 `pnpm test:agent:explore --changed-since origin/<base>` reads the diff, plans up
 to 5 scenarios for the user-visible change, runs each in its own browser with
-a QA judge, and writes `.browser-agent/results/explore/report.md` (and
-`report.json`, screenshots, traces). Exit codes: `0` no scenario failed (or the
-change is not user-visible), `1` a scenario failed (a finding: read the report),
-`2` it could not run (no key, no app at `APP_URL`, git error; message on
-stderr). `--context issue.md` gives it the acceptance criteria.
+the QA judge, and writes `.browser-agent/results/explore/report.md` (and
+`report.json`, screenshots, traces). A failed scenario runs up to twice more
+(`reruns`) and is triaged (`triage`, `recheck`) before it counts: one that does
+not come back, or that fails only on a check its own steps make impossible, is
+`inconclusive` with a reason that starts `Not reproduced:` or `Not a defect`.
+`--no-confirm` turns this off. Exit codes: `0` no scenario failed and one
+passed (or the change is not user-visible), `1` a scenario failed (a finding:
+read the report), `2` it could not run or proved nothing (no key, no app at
+`APP_URL`, git error, every scenario `inconclusive`; message on stderr).
+`--context issue.md` gives it the acceptance criteria.
 
 ## Debugging a failure
+
+Open the failing test in the `browser` MCP session, with the dev server running
+at `APP_URL`:
+
+```jsonc
+// browse_open_test: any line inside the test works, a stack-trace line too
+{ "file": "tests/todos.test.ts", "line": 25 }
+{ "file": "tests/todos.test.ts", "name": "deletes a todo", "cache": "replay" }
+```
+
+It runs that one test on the session's browser and leaves the page where the
+test stopped. The result has `status` (`passed`, `failed`, `error`),
+`failure.message`, `failure.line`, `failure.step` (the agent step that failed:
+kind, instruction, `source` replay or live, error), `steps`, and a snapshot.
+Look with `browse_snapshot`, `browse_screenshot` and `browse_assert`, try a
+fix with `browse_act`, change the code or the test, and call it again until
+`status` is `passed`. `cache: "replay"` shows exactly what CI sees, without a
+model call; `cache: "auto"` re-records a step after an intended UI change. The
+`page` fixture (`tests/support/agent.ts`) attaches to the session with
+`attachToOpenTest()`; keep it that way, and open the app with an absolute URL
+(`page.reload()` or `inject('appUrl')`), not `page.goto('/')`.
 
 - A failed test saves a screenshot in `.browser-agent/results/`; the dev
   server log is `.browser-agent/results/app.log`.

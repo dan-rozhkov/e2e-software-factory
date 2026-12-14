@@ -142,7 +142,7 @@ describe('Clear completed', () => {
     await agent.act(clickClear, clearParams);
     await doneTodo.waitFor({ state: 'detached' });
 
-    await page.goto('/');
+    await page.reload();
 
     await expect.poll(() => list.getByRole('listitem').count()).toBe(1);
     await expect.poll(() => list.getByRole('checkbox', { name: open, exact: true }).isChecked()).toBe(false);

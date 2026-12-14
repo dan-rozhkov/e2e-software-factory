@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { relative, sep } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import { inject, test as base } from 'vitest';
-import { createAgentTester, fileStepCache, type AgentTester } from '@sideform/browser-agent/test';
+import { attachToOpenTest, createAgentTester, fileStepCache, type AgentTester } from '@sideform/browser-agent/test';
 import { modelFromEnv, type EnvModels } from '@sideform/browser-agent/explore';
 import { verifierSystem } from '../../factory/src/verifier.ts';
 import { RESULTS_DIR } from './app.ts';
@@ -22,7 +22,7 @@ type WorkerFixtures = {
 };
 
 type TestFixtures = {
-  /** A fresh browser context per test, opened at the app. Plain Playwright for exact steps and checks. */
+  /** A fresh browser context per test, opened at the app (the MCP session's page under browse_open_test). Plain Playwright for exact steps and checks. */
   page: Page;
   /** Agent steps on `page`: act, assert, extract. */
   agent: AgentTester;
@@ -59,17 +59,24 @@ export const test = base.extend<{ $test: TestFixtures; $worker: WorkerFixtures }
     { scope: 'worker' },
   ],
   page: async ({ browser, task }, use) => {
-    const context = await browser.newContext({ baseURL: inject('appUrl') });
+    // Run by the MCP tool browse_open_test: the test drives the MCP server's page and leaves it
+    // open where it stopped. Null in a normal run. Its context has no baseURL: open the app by its full URL.
+    const attached = await attachToOpenTest();
+    const appUrl = inject('appUrl');
+    const context = attached?.context ?? (await browser.newContext({ baseURL: appUrl }));
     context.setDefaultTimeout(5000);
-    const page = await context.newPage();
-    await page.goto('/');
+    const page = attached?.page ?? (await context.newPage());
+    // The attached page belongs to another context than `context`: give it the timeout itself.
+    page.setDefaultTimeout(5000);
+    await page.goto(appUrl);
     await use(page);
     if (task.result?.state === 'fail') {
       mkdirSync(RESULTS_DIR, { recursive: true });
       const path = `${RESULTS_DIR}/${slug(`${task.file.name} ${task.fullTestName}`)}.png`;
       await page.screenshot({ path, fullPage: true }).catch(() => {});
     }
-    await context.close();
+    if (attached) await attached.detach();
+    else await context.close();
   },
   agent: async ({ page, models, task }, use) => {
     const file = relative(process.cwd(), task.file.filepath).split(sep).join('/');

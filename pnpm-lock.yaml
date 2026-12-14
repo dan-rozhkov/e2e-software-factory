@@ -222,8 +222,8 @@ importers:
         specifier: 3.1.2
         version: 3.1.2(@opentelemetry/api@1.10.0)
       '@sideform/browser-agent':
-        specifier: github:dan-rozhkov/browser-agent#v0.4.13
-        version: https://codeload.github.com/dan-rozhkov/browser-agent/tar.gz/5260f06680fc1e56e3297e09576772dc830a6371(@ai-sdk/openai-compatible@3.0.104(zod@4.6.7))(ai@7.1.1(zod@4.6.7))(playwright-core@1.65.1)
+        specifier: 0.5.0
+        version: 0.5.0(@ai-sdk/openai-compatible@3.0.104(zod@4.6.7))(ai@7.1.1(zod@4.6.7))(playwright-core@1.65.1)
       '@types/node':
         specifier: ^26.6.11
         version: 26.6.11
@@ -1246,9 +1246,8 @@ packages:
   '@rolldown/pluginutils@1.1.1':
     resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
 
-  '@sideform/browser-agent@https://codeload.github.com/dan-rozhkov/browser-agent/tar.gz/5260f06680fc1e56e3297e09576772dc830a6371':
-    resolution: {gitHosted: true, integrity: sha512-CLOJnEO2EDOUMXb8QYcm6KYccHasPr6SmTJw+dH6YFMW11XSSU03YUESbDbPCMPN9QIIjYYLc7cCch6WkqC0rQ==, tarball: https://codeload.github.com/dan-rozhkov/browser-agent/tar.gz/5260f06680fc1e56e3297e09576772dc830a6371}
-    version: 0.4.13
+  '@sideform/browser-agent@0.5.0':
+    resolution: {integrity: sha512-ka4f7tJ6H1j3JGTviKWW/LzfLDlzr0E0R6xvhf1PZk0E9sKtYTlQYX+ZReQiqPw59xsn5wFOUpTUBlgwX9cNrg==}
     engines: {node: '>=20'}
     hasBin: true
     peerDependencies:
@@ -2929,7 +2928,7 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.1': {}
 
-  '@sideform/browser-agent@https://codeload.github.com/dan-rozhkov/browser-agent/tar.gz/5260f06680fc1e56e3297e09576772dc830a6371(@ai-sdk/openai-compatible@3.0.104(zod@4.6.7))(ai@7.1.1(zod@4.6.7))(playwright-core@1.65.1)':
+  '@sideform/browser-agent@0.5.0(@ai-sdk/openai-compatible@3.0.104(zod@4.6.7))(ai@7.1.1(zod@4.6.7))(playwright-core@1.65.1)':
     dependencies:
       postcss: 8.5.34
       postcss-selector-parser: 7.2.1
